@@ -296,6 +296,31 @@ column without rungs rejected the whole network (all-or-nothing). Per-column acc
 each column checked alone): only 6/79 columns pass (tiger satin 2520.7mm², gap 75.1, blockers 0); per-column rejection
 reasons are not logged yet (likely the coverage check at the Voronoi seams: **unverified, 미확인**).
 
+Per-column reasons (tiger, `colcheck`, `SATIN_ALT_BAND=1 SATIN_ALT_COLS=1`; logs `tiger-columns-a.tsv`,
+`tiger-columns-seam.tsv`), stripe network 1244mm², 79 columns:
+
+| reason | A: as checked | B: + seam exception (measurement only) |
+|---|---|---|
+| too thin: shared rule says RUNNING (median < 1.0mm; Voronoi slivers near joints) | 31 | 31 |
+| coverage gap > 0 (all of it inside the seam zone: gap outside the seam 0.0000mm²; e.g. 0.37, 0.09, 0.016mm²) | 25 | 4 |
+| band test (turn/ratio/normal over the font limits) | 8 | 8 |
+| needle length outside the column | 5 | 5 |
+| shared rule says TATAMI | 4 | 4 |
+| **accepted** | **6** | **27** |
+
+B (coverage judged outside the seam zone = the column's 0.54mm overlap with neighbours): satin parts 48 → 72, whole-design
+gap 75.11 → **95.31mm²** (+20mm²: the seam gaps are real, not a measurement artefact), blockers 0 in both
+(`PesWriter.writeChecked`). The left-body black stripes become satin in B (crop
+`~/myembro-private/reports/satin-alt-tiger-cols.png`: OFF, ON+band, A, B). Stripe vs outline columns could not be
+separated: the "free chain end" test marked all 79 as stripes (chain ends rarely meet within 0.3mm), so B is all columns.
+Cause in one line: columns are Voronoi cells of the centerline, so neighbouring columns' satin ends do not reach the
+shared seam; the 0.54mm overlap does not close it.
+
+F-sheet yellow wavy band corner and bottom yellow fan: the 45 passing ON pieces are all below the limits (highest turn
+38.9 / 41.85°/mm, ratio ≤ 1.9 / 7.39, normal ≤ 44.8 / 62.2). Mapping those two preview spots to piece ids is not done
+(preview pixels ↔ render coordinates not built). Likely reason (**unverified, 미확인**): the limit is a per-column p90,
+so a fan that occupies under 10% of a long column's rows does not move it.
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output

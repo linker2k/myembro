@@ -294,25 +294,47 @@ object NarrowSatin {
      * zero uncovered, band test) against that column. Passing columns become separate satins; the rest stays in the
      * piece's tatami remainder. Rung phase ½, forward centerline only.
      */
+    /** Measurement switch (SATIN_ALT_COLSEAM=1, with COLS): only stripe columns (a chain with a free end), and their
+     * coverage is judged outside the seam zone (the column's overlap with neighbouring columns). Not a rule. */
+    @Volatile var colSeam: Boolean = System.getenv("SATIN_ALT_COLSEAM") == "1"
+
     private fun columnsSatin(regionMm: Polygon, thread: EmbThread): List<Satin> {
         val lines = centerlines(regionMm); if (lines.size < 2) return emptyList()
         val chains = chains(lines)
         val cols = runCatching { columns(regionMm, chains) }.getOrNull() ?: return emptyList()
+        val ends = chains.flatMap { listOf(it.first(), it.last()) }
+        fun stripe(k: Int) = listOf(chains[k].first(), chains[k].last()).any { e -> ends.count { it.distance(e) < NODE_MM } == 1 }
         val out = ArrayList<Satin>()
+        fun log(k: Int, reason: String, value: String = "", limit: String = "") =
+            Stats.colLog.add("${regionMm.area.toInt()}\t$k\t${stripe(k)}\t$reason\t$value\t$limit")
         for ((k, col) in cols.withIndex()) {
-            val poly = (0 until col.numGeometries).map(col::getGeometryN).filterIsInstance<Polygon>().maxByOrNull { it.area } ?: continue
-            if (StitchTypeRule.classify(poly, 1.0) != StitchTypeRule.Type.SATIN) continue
-            val rungs = rungs(poly, listOf(chains[k])); if (rungs.isEmpty()) continue
+            val poly = (0 until col.numGeometries).map(col::getGeometryN).filterIsInstance<Polygon>().maxByOrNull { it.area }
+                ?: run { log(k, "empty"); null } ?: continue
+            if (colSeam && !stripe(k)) { log(k, "outline-column (skipped in seam test)"); continue }
+            val w = StitchTypeRule.widths(poly, 1.0)
+            val type = StitchTypeRule.classify(w)
+            if (type != StitchTypeRule.Type.SATIN) { log(k, "classify=$type", "max %.2f median %.2f centerline %.2f".format(w.maxMm, w.medianMm, w.centerlineMm),
+                "max<=6.0 median>=1.0 centerline>=2*max"); continue }
+            val rungs = rungs(poly, listOf(chains[k])); if (rungs.isEmpty()) { log(k, "no-rungs", "chain %.2fmm".format(factory.createLineString(chains[k].toTypedArray()).length)); continue }
             val made = runCatching { FillToSatin.convert(toPx(poly) as Polygon, rungs.map { r -> r.coordinates.map { px(it.x, it.y) } }) }
-                .getOrNull()?.takeIf { it.isNotEmpty() } ?: continue
+                .getOrNull()?.takeIf { it.isNotEmpty() } ?: run { log(k, "fill_to_satin-failed", "rungs ${rungs.size}"); null } ?: continue
             val sections = made.map { x -> StrokeToSatin.Section(x.left, x.right, x.rungs.map { it.first() to it.last() }) }
             val worst = sections.mapNotNull { x -> SatinBand.summary(x.left, x.right, x.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) }
-            if (bandFilter && worst.any { it.normalP90 > BAND_NORMAL_P90 || it.ratioP90 > BAND_RATIO_P90 || it.turnP90 > BAND_TURN_P90 }) continue
+            if (bandFilter && worst.any { it.normalP90 > BAND_NORMAL_P90 || it.ratioP90 > BAND_RATIO_P90 || it.turnP90 > BAND_TURN_P90 }) {
+                log(k, "band", "turn %.1f ratio %.2f normal %.1f".format(worst.maxOf { it.turnP90 }, worst.maxOf { it.ratioP90 }, worst.maxOf { it.normalP90 }),
+                    "turn<=$BAND_TURN_P90 ratio<=$BAND_RATIO_P90 normal<=$BAND_NORMAL_P90"); continue }
             val routed = runCatching { AutoSatin.route(sections, thread, SatinUnderlayPolicy.withDefault(SatinParameters(), StitchTypeRule.medianWidth(poly))) }
-                .getOrNull()?.takeIf { it.discardedSatins == 0 && it.groups.isNotEmpty() } ?: continue
+                .getOrNull()?.takeIf { it.discardedSatins == 0 && it.groups.isNotEmpty() } ?: run { log(k, "auto_satin-failed"); null } ?: continue
             chainsForTravel = listOf(chains[k])
-            val joined = joinRouted(poly, routed) ?: continue
-            checked(poly, joined)?.let { out += Satin(poly, it); Stats.columnsAccepted++ } ?: run { Stats.columnsRejected++ }
+            val joined = joinRouted(poly, routed) ?: run { log(k, "join-failed"); null } ?: continue
+            val outLen = outsideLengthMm(poly, joined)
+            if (outLen > 0.0) { log(k, "outside", "%.3fmm".format(outLen), "0"); Stats.columnsRejected++; continue }
+            val gap = SatinCoverage.uncoveredAreaMm2(poly, joined)
+            val seamZone = runCatching { poly.intersection(UnaryUnionOpHelper.union(cols.filterIndexed { j, _ -> j != k }).buffer(FORK_OVERLAP_MM)) }.getOrNull()
+            val gapOff = if (seamZone == null || seamZone.isEmpty) gap else SatinCoverage.uncoveredAreaMm2(poly.difference(seamZone), joined)
+            if (gap > 0.0 && !(colSeam && gapOff <= 0.0)) { log(k, "coverage", "gap %.4fmm2 (outside seam zone %.4f)".format(gap, gapOff), "0"); Stats.columnsRejected++; continue }
+            log(k, "ACCEPTED", "gap %.4f outside-seam %.4f".format(gap, gapOff))
+            out += Satin(poly, joined); Stats.columnsAccepted++
         }
         dbg { "per-column: ${out.size}/${cols.size} columns satin" }
         return out
@@ -547,6 +569,8 @@ object NarrowSatin {
         @Volatile var splitUndone = 0
         @Volatile var splitWithJumps = 0
         @Volatile var columnsAccepted = 0
+        /** Per-column log lines (piece area, column, stripe, reason, value, limit); measurement only. */
+        val colLog = java.util.Collections.synchronizedList(mutableListOf<String>())
         @Volatile var columnsRejected = 0
         /** Per accepted (or band-rejected) piece: centroid mm, area mm², worst section band summary, rejected flag. */
         data class Band(val x: Double, val y: Double, val area: Double, val normalP90: Double, val ratioP90: Double, val turnP90: Double, val rejected: Boolean, val source: String = "on", val jointMax: Double = 0.0, val joints: Int = 0)
@@ -577,6 +601,8 @@ object NarrowSatin {
             }
         }
     }
+
+    private object UnaryUnionOpHelper { fun union(g: List<Geometry>): Geometry = org.locationtech.jts.operation.union.UnaryUnionOp.union(g) ?: factory.createPolygon() }
 
     private fun fmt(value: Double) = String.format(Locale.ROOT, "%.6g", value)
 }

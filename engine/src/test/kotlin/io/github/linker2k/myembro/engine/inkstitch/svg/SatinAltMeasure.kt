@@ -282,6 +282,21 @@ object SatinAltMeasure {
             }
             return
         }
+        if (args[0] == "colcheck") { // colcheck <svg-dir> <out.tsv> <id>: ON render, per-column log (SATIN_ALT_COLS=1)
+            val c = loadCase(File(args[1]), args[3]); NarrowSatin.Stats.reset(); NarrowSatin.Stats.colLog.clear()
+            val r = VectorArt.render(c.art, c.width, name = args[3], hoop = c.hoop, narrowSatin = NarrowSatin.Experiment.ON)
+            File(args[2]).writeText("piece_area\tcolumn\tstripe\treason\tvalue\tlimit\n" + NarrowSatin.Stats.colLog.joinToString("\n") + "\n")
+            val checked = runCatching { PesWriter.writeChecked(r.pattern, PesWriteSettings(hoop = c.hoop), origin = DesignOrigin.APP_GENERATED) }
+            val lines = needleLines(r.pattern)
+            val satinIds = r.parts.filter { it.method == StitchTypeRule.Type.SATIN }.size
+            println("COLS accepted ${NarrowSatin.Stats.columnsAccepted} logged ${NarrowSatin.Stats.colLog.size} satin_parts $satinIds blockers ${checked.getOrNull()?.report?.severityCounts?.get(Severity.BLOCKER) ?: ("write rejected: " + checked.exceptionOrNull()?.message)}")
+            val footprint = UnaryUnionOp.union(r.parts.filter { it.paths.isNotEmpty() }.map { PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry })
+                .let { g -> UnaryUnionOp.union((0 until g.numGeometries).map(g::getGeometryN).filter { it is org.locationtech.jts.geom.Polygonal }) ?: factory.createPolygon() }
+            println("COLS gap_mm2 %.2f".format(uncovered(footprint, lines)))
+            val pes = PesWriter.write(PesWriter.prepareForOutput(r.pattern), PesWriteSettings(hoop = HoopSpec.H130x180))
+            File(args[2].replace(".tsv", ".pes")).writeBytes(pes); png(PesReader.read(pes), File(args[2].replace(".tsv", ".png")))
+            return
+        }
         if (args[0] == "jumpcheck") { jumpCheck(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "travelcheck") { travelCheck(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "offcheck") { offCheck(File(args[1]), args[2].split(','), args.getOrNull(3)?.let(::File)); return }
