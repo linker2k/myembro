@@ -119,6 +119,50 @@ byte-identical to main's own current output. Side finding for main: bundled `sam
 also has `changed: true` for both).
 
 
+### Stage 3: same shape, same treatment (`VARIANTS`, centerline-graph travel)
+
+Rejection log (c29, `NARROW_SATIN_DEBUG=1`, before the fix; mirror pairs about x = 0):
+
+| piece (mm, area mm²) | left | right | right rejected by |
+|---|---|---|---|
+| large petal ±15.9,−3.9 (105.5) | satin | tatami | coverage: gap 0.311mm² |
+| small petal ±14.4,11.3 (73.7) | satin | tatami | coverage: gap 0.002mm² |
+| leaf ±12.1,−16.9 (19.4) | satin | tatami | coverage: gap < 0.0005mm² |
+| top V 0,−8.2 (111.1) | — | tatami | travel between arms leaves the piece |
+
+Cause: not the jump guard or order. Rungs start at one centerline end, so a mirrored piece gets a different rung
+phase and direction, and main's coverage rule (any gap → tatami) turns tiny differences into opposite decisions.
+Fix (no guard relaxed): try rung phase ½, ¼, ¾ × forward/reversed centerlines in that order, take the first variant that
+passes every guard. Moves that a straight line cannot make inside the piece now follow the centerline graph (font Y: back
+along one arm to the fork, out along the other); the moved-along stitches are still checked for zero outside length.
+
+New metric: mirror pairs = parts whose centroids mirror about x = 0 within 0.5mm and areas within 5% (measurement-only
+tolerances); "same" = both parts got the same stitch type.
+
+Stage 3 per case (`results-03.json`, sheet `~/myembro-private/reports/satin-alt-03.png`):
+
+| case | jumps | jump mm | locks | satin mm² | <0.5mm | outside mm² | gap mm² | cell max | blockers | mirror same/pairs |
+|---|---|---|---|---|---|---|---|---|---|---|
+| c29-dark58 | 17→17 | 282.0→390.7 | 36→36 | 0.0→774.0 | 1328→239 | 12.47→4.04 | 0.01→0.0 | 9→9 | 0→0 | 8/8→7/8 |
+| 02-lightning | 0→0 | 0→0 | 2→2 | 0→0 | 284→284 | 2.68→2.68 | 0.03→0.03 | 6→6 | 0→0 | – |
+| 04-anchor | 1→1 | 60.6→60.6 | 4→4 | 0→0 | 742→742 | 6.48→6.48 | 0.01→0.01 | 6→6 | 0→0 | – |
+| 09-flame | 0→0 | 0→0 | 4→4 | 0→0 | 1008→1008 | 2.42→2.42 | 0→0 | 12→12 | 0→0 | – |
+| 22-wolf-head | 0→0 | 0→0 | 2→2 | 0→0 | 482→482 | 4.31→4.31 | 0.01→0.01 | 5→5 | 0→0 | – |
+| 30-crescent-star | 8→8 | 129.3→123.4 | 18→18 | 0→69.5 | 553→581 | 5.97→5.97 | 0.01→0.0 | 6→9 | 0→0 | – |
+| 35-maple-leaf | 1→1 | 42.9→42.9 | 4→4 | 0→0 | 1329→1329 | 5.7→5.7 | 8.74→8.74 | 8→8 | 0→0 | – |
+| c04-linocut-fox-moon | 27→27 | 826.0→856.3 | 56→56 | 598.6→717.0 | 4711→4564 | 6.64→6.64 | 51.74→51.74 | 16→16 | 0→0 | – |
+| c09-celtic-heart | 19→19 | 291.4→377.0 | 40→40 | 0→1314.6 | 2471→1708 | 19.68→16.02 | 0→0 | 9→9 | 0→0 | 1/1→1/1 |
+| c21-paper-cut-rabbit-moon | 6→6 | 218.0→233.2 | 14→14 | 0→243.9 | 2699→2498 | 19.65→19.63 | 0.2→0.21 | 11→13 | 0→0 | – |
+| c26-tattoo-panther | 25→25 | 610.7→688.5 | 52→52 | 39.8→714.8 | 4564→3746 | 9.55→9.55 | 0.86→0.86 | 12→13 | 0→0 | – |
+| **total** | 104→104 | 2460.9→2772.6 | 232→232 | 638.4→3833.8 | 20171→17181 | 95.5→83.4 | 61.6→61.6 | 100→106 | 0→0 | 9/9→8/9 |
+
+All c29 pieces are satin now, including the top V. The one remaining mirror mismatch is main's classification, not this
+algorithm: piece ±9.7,18.6 (11.6mm²) measures median width 0.989mm on the left (< 1.0mm satin minimum → small-region
+tatami, never offered to satin) and 1.013mm on the right (→ satin). `StitchTypeRule.medianWidth` samples a grid aligned
+to the envelope, so mirrored pieces can fall on either side of 1.0mm. Not changed here (main rule); candidate fix:
+mirror-invariant width sampling, or classify both members of a mirror pair alike.
+OFF identity: 11/11 `main_after=true`. Tests: `inkstitch.svg.*` 162 passed.
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output
@@ -166,7 +210,7 @@ Hangul centerlines; compare against the current output with the existing font sn
 
 - Same jump count but longer jump paths (+10% total length): the order between pieces is unchanged; ending a piece
   near the next piece's start is not attempted yet.
-- Rejected pieces: forks whose arms can only be joined across empty space (c29 top V), the opening split when its
+- (Stage 3 fixed the c29 top V with centerline travel.) Rejected pieces: the opening split when its
   remainder breaks into several tatami pieces (most narrow parts in 09-flame, 22-wolf-head, 35-maple-leaf). A running
   path along the piece edge (not a straight line) would accept more; to measure in stage 3.
 - Stitch direction fans at sharp outer corners of wedge petals (c29 side petals, visible in the sheet); rung direction
@@ -177,3 +221,6 @@ Hangul centerlines; compare against the current output with the existing font sn
   shared rails. Real sew-out of an overlap vs. abut sample is the deciding test.
 - Run time: ON renders 1.5–3× slower on most samples (render_ms in results JSON).
 
+- Travel along a centerline can run over an arm that is already sewn (visible running on satin); the length is not
+  measured yet (unverified, 미확인). 0.5mm cell maximum rose in some cases (total 100→106, max 16, below the 30 block).
+- Up to 6 rung variants per piece: ON render time grows accordingly.

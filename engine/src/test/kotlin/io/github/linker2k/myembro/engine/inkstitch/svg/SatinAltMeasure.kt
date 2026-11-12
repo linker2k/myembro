@@ -99,7 +99,18 @@ object SatinAltMeasure {
         val checked = runCatching { PesWriter.writeChecked(p, PesWriteSettings(hoop = hoop), origin = DesignOrigin.APP_GENERATED) }
         val bytes = checked.getOrNull()?.bytes ?: PesWriter.write(PesWriter.prepareForOutput(p), PesWriteSettings(hoop = HoopSpec.H130x180))
         val report = checked.getOrNull()?.report ?: SewoutCheck.checkPes(bytes, options = SewoutOptions(hoop = hoop, origin = DesignOrigin.APP_GENERATED))
+        // Mirror pairs about x = 0 (designs are centred): centroids within 0.5mm after mirroring, areas within 5%
+        // (measurement-only tolerances). A pair matches when both parts got the same stitch type.
+        val shapes = result.parts.filter { it.paths.isNotEmpty() }.map { it to PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }
+            .map { (part, g) -> Triple(part, g.centroid.coordinate, g.area) }
+        var mirrorPairs = 0; var mirrorSame = 0
+        for ((part, c, area) in shapes) if (c.x > 0.5) {
+            val twin = shapes.filter { (_, d, a2) -> hypot(d.x + c.x, d.y - c.y) < 0.5 && kotlin.math.abs(a2 - area) < 0.05 * area }
+                .minByOrNull { (_, d, _) -> hypot(d.x + c.x, d.y - c.y) } ?: continue
+            mirrorPairs++; if (twin.first.method == part.method) mirrorSame++
+        }
         return buildJsonObject {
+            put("mirror_pairs", mirrorPairs); put("mirror_same", mirrorSame)
             put("stitches", stitches); put("same_color_jumps", jumps); put("jump_len_mm", "%.1f".format(jumpLen).toDouble())
             put("trims", trims); put("lock_sites", runs * 2 - 0)
             put("satin_parts", result.parts.count { it.method == StitchTypeRule.Type.SATIN })

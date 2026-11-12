@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageChops
 
 KEYS = [("same_color_jumps", "jumps"), ("jump_len_mm", "jump mm"), ("lock_sites", "locks"), ("satin_area_mm2", "satin mm2"),
-        ("short_lt_05mm", "<0.5mm"), ("outside_mm2", "outside mm2"), ("uncovered_mm2", "gap mm2"), ("cell05_max", "cell max"), ("blockers", "blockers")]
+        ("short_lt_05mm", "<0.5mm"), ("outside_mm2", "outside mm2"), ("uncovered_mm2", "gap mm2"), ("cell05_max", "cell max"), ("blockers", "blockers"), ("mirror_same", "mirror same"), ("mirror_pairs", "mirror pairs")]
 
 
 def crop(img):
@@ -27,8 +27,8 @@ def main():
     print("| case | " + " | ".join(f"{label} OFF→ON" for _, label in KEYS) + " |")
     print("|---" * (len(KEYS) + 1) + "|")
     for r in rows:
-        print(f"| {r['id']} | " + " | ".join(f"{r['OFF'][k]}→{r['ON'][k]}" for k, _ in KEYS) + " |")
-    tot = {m: {k: sum(r[m][k] for r in rows) for k, _ in KEYS} for m in ("OFF", "ON")}
+        print(f"| {r['id']} | " + " | ".join(f"{r['OFF'].get(k, '-')}→{r['ON'].get(k, '-')}" for k, _ in KEYS) + " |")
+    tot = {m: {k: sum(r[m].get(k, 0) for r in rows) for k, _ in KEYS} for m in ("OFF", "ON")}
     print("| **total** | " + " | ".join(f"{round(tot['OFF'][k], 1)}→{round(tot['ON'][k], 1)}" for k, _ in KEYS) + " |")
     tile, title = 520, 46
     sheet = Image.new("RGB", (tile * 2, (tile + title) * len(rows)), "#f1f1f1")

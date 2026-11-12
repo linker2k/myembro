@@ -63,6 +63,8 @@ object NarrowSatin {
         .onFailure { if (it is InterruptedException || it is java.util.concurrent.CancellationException) throw it }.getOrNull()
 
     private fun splitOrThrow(pieceMm: Polygon, thread: EmbThread): Split? {
+        if (debug) current = pieceMm.centroid.let { "[%.1f,%.1f a=%.1f]".format(it.x, it.y, pieceMm.area) }
+        dbg { "split entry widths=" + StitchTypeRule.widths(pieceMm, 1.0).let { "max %.3f median %.3f centerline %.2f".format(it.maxMm, it.medianMm, it.centerlineMm) } }
         val opened = pieceMm.buffer(-OPEN_RADIUS_MM).buffer(OPEN_RADIUS_MM).intersection(pieceMm)
         val narrow = pieceMm.difference(opened)
         val candidates = (0 until narrow.numGeometries).map(narrow::getGeometryN).filterIsInstance<Polygon>()
@@ -106,13 +108,13 @@ object NarrowSatin {
     }
 
     /** Rungs (mm) perpendicular to the centerlines, clipped to the region, non-crossing, ≤ satin maximum. */
-    fun rungs(regionMm: Polygon, lines: List<List<Coordinate>>): List<LineString> {
+    fun rungs(regionMm: Polygon, lines: List<List<Coordinate>>, phase: Double = 0.5): List<LineString> {
         val kept = ArrayList<LineString>()
         val reach = 2 * StitchTypeRule.SATIN_MAX_MM
         for (line in lines) {
             val path = factory.createLineString(line.toTypedArray())
             val index = org.locationtech.jts.linearref.LengthIndexedLine(path)
-            var s = RUNG_PITCH_MM / 2
+            var s = RUNG_PITCH_MM * phase
             while (s < path.length) {
                 val p = index.extractPoint(s)
                 val a = index.extractPoint((s - 0.3).coerceAtLeast(0.0)); val b = index.extractPoint((s + 0.3).coerceAtMost(path.length))
@@ -137,7 +139,8 @@ object NarrowSatin {
     }
 
     private val debug = System.getProperty("myembro.narrowSatinDebug") == "true" || System.getenv("NARROW_SATIN_DEBUG") == "1"
-    private inline fun dbg(m: () -> String) { if (debug) println("NS " + m()) }
+    private var current = ""
+    private inline fun dbg(m: () -> String) { if (debug) println("NS $current " + m()) }
     /** A whole piece (mm) as variable-width satin; null when it cannot be built inside the piece. */
     fun whole(pieceMm: Geometry, thread: EmbThread): List<StitchGroup>? = runCatching { (pieceMm as? Polygon)?.let { satin(it, thread) } }
         .onFailure { if (it is InterruptedException || it is java.util.concurrent.CancellationException) throw it }.getOrNull()
@@ -216,13 +219,13 @@ object NarrowSatin {
         return owned.map { it.buffer(FORK_OVERLAP_MM).intersection(regionMm) }
     }
 
-    private fun forked(regionMm: Polygon, lines: List<List<Coordinate>>, thread: EmbThread): List<StitchGroup>? {
+    private fun forked(regionMm: Polygon, lines: List<List<Coordinate>>, thread: EmbThread, phase: Double): List<StitchGroup>? {
         val chains = chains(lines)
         val cols = columns(regionMm, chains)
         val sections = ArrayList<StrokeToSatin.Section>()
         for ((k, col) in cols.withIndex()) {
             val poly = (0 until col.numGeometries).map(col::getGeometryN).filterIsInstance<Polygon>().maxByOrNull { it.area } ?: return null
-            val rungs = rungs(poly, listOf(chains[k])).ifEmpty { dbg { "fork col $k no rungs" }; return null }
+            val rungs = rungs(poly, listOf(chains[k]), phase).ifEmpty { dbg { "fork col $k no rungs" }; return null }
             val made = runCatching { FillToSatin.convert(toPx(poly) as Polygon, rungs.map { r -> r.coordinates.map { px(it.x, it.y) } }) }
                 .onFailure { dbg { "fork col $k f2s fail $it" } }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
             sections += made.map { s -> StrokeToSatin.Section(s.left, s.right, s.rungs.map { it.first() to it.last() }) }
@@ -237,15 +240,34 @@ object NarrowSatin {
         for (g in routed.groups) {
             if (g.stitches.any { it.jump }) { dbg { "fork jump inside group" }; return null }
             val from = joined.lastOrNull()?.stitches?.lastOrNull()
-            joined += (if (from == null) listOf(g) else travelOrNull(regionMm, from, listOf(g)) ?: run { dbg { "fork travel leaves piece" }; return null })
+            joined += (if (from == null) listOf(g) else travelOrNull(regionMm, from, listOf(g), chains) ?: run { dbg { "fork travel leaves piece" }; return null })
         }
         return joined
     }
 
+    /**
+     * Rung sampling variants, tried in order; the first that passes every guard wins (no guard is relaxed).
+     * Rungs start at one centerline end, so a mirrored shape gets a different rung phase and direction: tiny
+     * coverage differences made mirror-symmetric pieces disagree (c29: left accepted, right gap 0.0004–0.31mm²).
+     * Phases: ½ (stage 2), ¼, ¾ of [RUNG_PITCH_MM]; each forward and with reversed centerlines.
+     */
+    private val VARIANTS = listOf(0.5, 0.25, 0.75).flatMap { listOf(it to false, it to true) }
+
     private fun satin(regionMm: Polygon, thread: EmbThread): List<StitchGroup>? {
-        val lines = centerlines(regionMm).ifEmpty { dbg { "no centerline" }; return null }
-        if (forkSplit && lines.size >= 2) return forked(regionMm, lines, thread)?.let { checked(regionMm, it) }
-        val rungs = rungs(regionMm, lines).ifEmpty { dbg { "no rungs" }; return null }
+        if (debug) current = regionMm.centroid.let { "[%.1f,%.1f a=%.1f]".format(it.x, it.y, regionMm.area) }
+        dbg { "satin entry widths=" + StitchTypeRule.widths(regionMm, 1.0).let { "max %.3f median %.3f centerline %.2f".format(it.maxMm, it.medianMm, it.centerlineMm) } }
+        val traced = centerlines(regionMm).ifEmpty { dbg { "no centerline" }; return null }
+        for ((phase, reversed) in VARIANTS) {
+            val lines = if (reversed) traced.reversed().map { it.reversed() } else traced
+            val made = if (forkSplit && lines.size >= 2) forked(regionMm, lines, thread, phase)?.let { checked(regionMm, it) }
+                else single(regionMm, lines, thread, phase)
+            if (made != null) { dbg { "variant phase=$phase reversed=$reversed" }; return made }
+        }
+        return null
+    }
+
+    private fun single(regionMm: Polygon, lines: List<List<Coordinate>>, thread: EmbThread, phase: Double): List<StitchGroup>? {
+        val rungs = rungs(regionMm, lines, phase).ifEmpty { dbg { "no rungs" }; return null }
         dbg { "lines=${lines.size} rungs=${rungs.size}" }
         val shapePx = toPx(regionMm) as Polygon
         val sections = runCatching {
@@ -266,6 +288,7 @@ object NarrowSatin {
         dbg { "outside=%.2fmm uncovered=%.3fmm2 area=%.1f".format(out, gap, regionMm.area) }
         lastGap = gap
         if (out > 0.0 || gap > 0.0) return null
+        dbg { "ACCEPTED" }
         return groups
     }
     /** Debug only: last checked gap (mm²). */
@@ -289,20 +312,54 @@ object NarrowSatin {
      */
     fun travel(pieceMm: Geometry, from: Stitch?, next: List<StitchGroup>): List<StitchGroup> = travelOrNull(pieceMm, from, next) ?: next
 
-    /** As [travel], but null when the move would stay a jump (straight line leaves the piece). */
-    fun travelOrNull(pieceMm: Geometry, from: Stitch?, next: List<StitchGroup>): List<StitchGroup>? {
+    /**
+     * As [travel], but null when the move would stay a jump. Straight line if it stays inside the piece; otherwise,
+     * with [chains], along the centerline graph (font Y: back along one arm to the fork, out along the other), entered
+     * and left by straight inside segments. Shortest such path (Dijkstra over chain vertices).
+     */
+    fun travelOrNull(pieceMm: Geometry, from: Stitch?, next: List<StitchGroup>, chains: List<List<Coordinate>> = emptyList()): List<StitchGroup>? {
         val first = next.firstOrNull { it.stitches.isNotEmpty() } ?: return next
         from ?: return next
         val start = first.stitches.first()
-        val line = factory.createLineString(arrayOf(Coordinate(Units.pixelsToMm(from.x), Units.pixelsToMm(from.y)),
-            Coordinate(Units.pixelsToMm(start.x), Units.pixelsToMm(start.y))))
-        if (line.length < 0.1) return next
-        if (!pieceMm.buffer(1e-6).covers(line)) return null
-        val path = RunningStitch.runningStitch(listOf(Point(from.x, from.y), Point(start.x, start.y)),
+        val a = Coordinate(Units.pixelsToMm(from.x), Units.pixelsToMm(from.y)); val b = Coordinate(Units.pixelsToMm(start.x), Units.pixelsToMm(start.y))
+        if (a.distance(b) < 0.1) return next
+        val inside = pieceMm.buffer(1e-6)
+        fun clear(p: Coordinate, q: Coordinate) = inside.covers(factory.createLineString(arrayOf(p, q)))
+        val route = if (clear(a, b)) listOf(a, b) else centerlineRoute(a, b, chains, ::clear) ?: return null
+        val path = RunningStitch.runningStitch(route.map { px(it.x, it.y) },
             listOf(Units.mmToPixels(TRAVEL_MM)), Units.mmToPixels(TRAVEL_TOLERANCE_MM))
         val prefix = path.drop(1).dropLast(1).map { Stitch(it.x, it.y) }
         val index = next.indexOf(first)
         return next.mapIndexed { i, g -> if (i == index) g.copy(stitches = prefix + g.stitches) else g }
+    }
+
+    private fun centerlineRoute(a: Coordinate, b: Coordinate, chains: List<List<Coordinate>>, clear: (Coordinate, Coordinate) -> Boolean): List<Coordinate>? {
+        if (chains.isEmpty()) return null
+        val v = chains.flatten()
+        val n = v.size
+        val adj = Array(n) { mutableListOf<Pair<Int, Double>>() }
+        var offset = 0
+        for (c in chains) { for (i in 0 until c.size - 1) { val d = c[i].distance(c[i + 1]); adj[offset + i] += (offset + i + 1) to d; adj[offset + i + 1] += (offset + i) to d }; offset += c.size }
+        // Chain ends meet at forks/apexes: join ends closer than the node distance.
+        val ends = mutableListOf<Int>(); offset = 0
+        for (c in chains) { ends += offset; ends += offset + c.size - 1; offset += c.size }
+        for (i in ends) for (j in ends) if (i < j && v[i].distance(v[j]) < NODE_MM) { adj[i] += j to v[i].distance(v[j]); adj[j] += i to v[i].distance(v[j]) }
+        val dist = DoubleArray(n + 2) { Double.POSITIVE_INFINITY }; val prev = IntArray(n + 2) { -1 }
+        val src = n; val dst = n + 1
+        val queue = java.util.PriorityQueue<Pair<Int, Double>>(compareBy { it.second })
+        dist[src] = 0.0; queue += src to 0.0
+        while (queue.isNotEmpty()) {
+            val (u, du) = queue.poll(); if (du > dist[u]) continue; if (u == dst) break
+            val edges: List<Pair<Int, Double>> = when (u) {
+                src -> (0 until n).filter { clear(a, v[it]) }.map { it to a.distance(v[it]) }
+                else -> adj[u] + (if (clear(v[u], b)) listOf(dst to v[u].distance(b)) else emptyList())
+            }
+            for ((w, d) in edges) if (du + d < dist[w]) { dist[w] = du + d; prev[w] = u; queue += w to dist[w] }
+        }
+        if (dist[dst].isInfinite()) return null
+        val out = ArrayList<Coordinate>(); var u = dst
+        while (u != -1) { out += when (u) { src -> a; dst -> b; else -> v[u] }; u = prev[u] }
+        return out.reversed()
     }
 
     private fun fmt(value: Double) = String.format(Locale.ROOT, "%.6g", value)
