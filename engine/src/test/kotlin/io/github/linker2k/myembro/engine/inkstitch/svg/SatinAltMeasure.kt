@@ -394,7 +394,9 @@ object SatinAltMeasure {
                     val sewnCentroids = r.parts.filter { it.method == StitchTypeRule.Type.SATIN && it.paths.isNotEmpty() }
                         .map { PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }.filter { !it.isEmpty }.mapNotNull { it.centroid.coordinate }
                     val src = if (mode == NarrowSatin.Experiment.ON) "on" else "off"
-                    val sewnBands = NarrowSatin.Stats.bands.filter { b -> b.source == src && sewnCentroids.any { it.distance(Coordinate(b.x, b.y)) < 0.3 } }
+                    // Accepted records only, one per piece (rejected variants are tried again and must not be counted).
+                    val sewnBands = NarrowSatin.Stats.bands.filter { b -> b.source == src && !b.rejected && sewnCentroids.any { it.distance(Coordinate(b.x, b.y)) < 0.3 } }
+                        .distinctBy { "%.2f,%.2f".format(it.x, it.y) }
                     val notBand = sewnBands.count { b -> b.normalP90 > NarrowSatin.BAND_NORMAL_P90 || b.ratioP90 > NarrowSatin.BAND_RATIO_P90 || b.turnP90 > NarrowSatin.BAND_TURN_P90 }
                     val st = NarrowSatin.Stats
                     val ruleCounts = mapOf("jump_rule_tatami" to st.jumpRuleTatami, "jump_kept_pieces" to st.jumpKeptPieces,

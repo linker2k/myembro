@@ -472,6 +472,30 @@ separates these three from the c29/tiger bands is the curvature ratio (spots ≤
 limit would need its own basis (e.g. a real sew-out of tight-bend satin), **unverified (미확인)**.
 Crops: `~/myembro-private/reports/satin-alt-simple2-{c29,fsheet,tiger}.png`. 126 rerun not started.
 
+126 samples, OFF vs SIMPLE (`run126s2` at 31386422, 4 JVMs, nice 10; `results-126-simple.json`;
+`tools/experiments/satin_alt_simple_summary.py`; PES/JSON copied to `~/myembro-private/reports/satin-alt-run126-simple/`):
+
+| metric (126 designs) | OFF | SIMPLE | designs changed | SIMPLE higher | SIMPLE lower |
+|---|---|---|---|---|---|
+| satin mm² | 55038.8 | 86856.1 | 82 | 80 | 2 |
+| gap (uncovered) mm² | 1460.34 | 1458.78 | 39 | 18 | 21 |
+| thread outside mm² | 1074.98 | 1009.55 | 33 | 4 | 29 |
+| travel outside the block mm | 110.68 | 86.04 | 17 | 0 | 17 |
+| travel uncovered mm | 12983.98 | 11378.42 | 81 | **2** | 79 |
+| same-colour jumps (strict) | 2717 | 2905 (+188) | 49 | 48 | 1 |
+| mirror pairs same / pairs | 236 / 237 | 215 / 237 | 11 | 0 | 11 |
+| designs with a 0.5mm cell ≥ 16 | 13 | 11 | | | |
+| blockers | 0 | 0 | 0 | | |
+
+Jumps: mean per design 21.56 → 23.06, largest increase +17 (c25-botanical-fern-flat 70 → 87), 48 designs more. Travel
+uncovered above OFF in 2 designs (72-eye-amulet 34.06 → 34.16, F15-floral-sprig 96.0 → 110.41) — the rule is checked only
+for our moves, these come from other moves around our satin (not investigated yet). `not_band_pieces` in this run is
+**invalid for SIMPLE** (88): the harness counted band-rejected variants that are retried (c16: 44 records for 27 satin
+parts); accepted SIMPLE satin passes the band test by construction. Harness fixed after the run (accepted, one per piece);
+OFF value 19 is unaffected (no variants). Top 5 by jump increase: c25 +17, c01 +14, c07 +13, c02 +12, c10 +10; by satin
+increase: c15 0 → 2958, c07 54 → 2029, c30 231 → 2148, c02 284 → 1820, c29 0 → 1520mm². Sheet:
+`~/myembro-private/reports/satin-alt-simple-126.png`.
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output
