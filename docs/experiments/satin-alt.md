@@ -341,6 +341,27 @@ the receiving columns pass. Neither closes the problem. Crop: `~/myembro-private
 Per-column logs: `tiger-columns-overlap146*.tsv`. Next candidate (not tried): a joint handled like font T/Y — the ending
 column's rails end on the through column's edge (shared rail points), not a Voronoi seam.
 
+Font-style T/Y joints (`SATIN_ALT_TY=1`, measurement only; `NarrowSatin.tyColumns`). Basis: in Ink/Stitch fonts
+(embroidery-fonts c7e3a05, `font-joints-TYV.tsv`), simple glyphs (2–3 satin columns) abut the ending column on the through
+column's edge without overlap (gap ≤ 0.05mm) in **T: 13/21 fonts** (allegria55, ambigue, bluenesia_satin, cyrillic,
+digory_doodles_bean, dinomouse72, emilio_20_tricolore, marifenda, …) and **Y: 17/30** (alchemy, amitaclo, amitaclo_small,
+barstitch_bold, bluenesia_satin, digory_doodles_bean, dinomouse72, emilio_20_tricolore, …); the rest overlap (T 7, Y 8:
+geneva_rounded, geneva_simple, …). Construction: chains longest first (through stroke); column = remaining piece ∩
+variable-width buffer of the centerline (radius = each vertex's distance to the piece boundary, JTS VariableBuffer); an
+ending column's rails stop on the through column's edge; leftovers join the column they touch most. No Voronoi seam and
+no overlap value. (First version failed on GeometryCollection overlay results; fixed with polygon-only robust overlay.)
+
+| tiger stripe network (79 columns) | accepted | RUNNING | coverage | outside | band | fill_to_satin failed | TATAMI | design gap mm² | 0.5mm cell max | blockers |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Voronoi, overlap 0.54 | 6 | 31 | 25 | 5 | 8 | 0 | 4 | 75.11 | – | 0 |
+| font T/Y joints | 6 | 40 | 7 | 10 | 9 | 5 | 2 | 73.13 | 17 | 0 |
+
+T/Y joints remove most seam gaps (coverage 25 → 7) but a short chain's band is mostly taken by the longer column first,
+so more remainders are too thin (RUNNING 31 → 40); accepted columns stay 6. c29-dark58 (ON + band): satin 758.1 →
+674.7mm², parts 16 → 15, mirror 8/8 → 7/8, gap 0, jumps 18 = 18, blockers 0; the joint wedges (top-left large petal
+corner, top V apex) are not visibly smaller and the lower-left large petal returns to tatami. Crops:
+`~/myembro-private/reports/satin-alt-tiger-ty.png`, `satin-alt-c29-ty.png`. Not adopted.
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output

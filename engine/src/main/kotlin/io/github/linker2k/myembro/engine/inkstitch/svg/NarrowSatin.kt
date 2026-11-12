@@ -201,6 +201,44 @@ object NarrowSatin {
         return chains
     }
 
+    /** SATIN_ALT_TY=1 (measurement): [tyColumns] instead of Voronoi columns. */
+    @Volatile var tyJoints: Boolean = System.getenv("SATIN_ALT_TY") == "1"
+
+    /**
+     * Font-style T/Y joints (basis: Ink/Stitch fonts, simple T/Y glyphs abut the ending column on the through column's
+     * edge — T 13/21 fonts, Y 17/30, font-joints-TYV.tsv). Chains longest first (the through stroke); each column is the
+     * remaining piece ∩ a variable-width buffer of its centerline whose radius at every vertex is that vertex's distance
+     * to the piece boundary (JTS VariableBuffer), so the through column keeps the joint and an ending column's rails end
+     * on its edge. No Voronoi seam, no overlap value. Leftover bits go to the column they touch most.
+     */
+    fun tyColumns(regionMm: Polygon, chains: List<List<Coordinate>>): List<Geometry> {
+        fun polys(g: Geometry): Geometry {
+            val p = (0 until g.numGeometries).map(g::getGeometryN).flatMap { x ->
+                if (x is Polygon) listOf(x) else if (x is org.locationtech.jts.geom.MultiPolygon) (0 until x.numGeometries).map { x.getGeometryN(it) } else emptyList() }
+                .filter { !it.isEmpty && it.area > 0 }
+            return if (p.isEmpty()) factory.createPolygon() else factory.buildGeometry(p).union()
+        }
+        fun op(a: Geometry, b: Geometry, code: Int) = polys(org.locationtech.jts.operation.overlayng.OverlayNGRobust.overlay(a, b, code))
+        val boundary = regionMm.boundary
+        val order = chains.indices.sortedByDescending { factory.createLineString(chains[it].toTypedArray()).length }
+        var remaining: Geometry = regionMm
+        val out = MutableList<Geometry>(chains.size) { factory.createPolygon() }
+        for (k in order) {
+            val line = factory.createLineString(chains[k].toTypedArray())
+            val radii = chains[k].map { c -> boundary.distance(factory.createPoint(c)).coerceAtLeast(0.05) }.toDoubleArray()
+            val band = runCatching { polys(org.locationtech.jts.operation.buffer.VariableBuffer(line, radii).result) }.getOrNull() ?: continue
+            val col = op(remaining, band, org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION)
+            out[k] = col; remaining = op(remaining, col, org.locationtech.jts.operation.overlayng.OverlayNG.DIFFERENCE)
+        }
+        for (i in 0 until remaining.numGeometries) {
+            val bit = remaining.getGeometryN(i); if (bit.isEmpty || bit.area <= 0) continue
+            val near = bit.buffer(0.05)
+            val j = out.indices.maxByOrNull { op(near, out[it], org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION).area } ?: continue
+            out[j] = op(out[j], bit, org.locationtech.jts.operation.overlayng.OverlayNG.UNION)
+        }
+        return out
+    }
+
     /** One column region per chain: the piece's Voronoi cells of the chain's points (Ink/Stitch fill_to_stroke uses
      * shapely voronoi_diagram for centerlines), plus [FORK_OVERLAP_MM] into its neighbours. */
     fun columns(regionMm: Polygon, chains: List<List<Coordinate>>): List<Geometry> {
@@ -238,7 +276,9 @@ object NarrowSatin {
 
     private fun forked(regionMm: Polygon, lines: List<List<Coordinate>>, thread: EmbThread, phase: Double): List<StitchGroup>? {
         val chains = chains(lines)
-        val cols = columns(regionMm, chains)
+        val cols = runCatching { if (tyJoints) tyColumns(regionMm, chains) else columns(regionMm, chains) }
+            .onFailure { e -> dbg { "columns failed ${e.javaClass.simpleName}: ${e.message}" }; Stats.colLog.add("${regionMm.area.toInt()}\t-1\t-\twhole-columns-failed\t${e.javaClass.simpleName}: ${e.message?.take(100)}\t") }
+            .getOrNull() ?: return null
         val sections = ArrayList<StrokeToSatin.Section>()
         for ((k, col) in cols.withIndex()) {
             if (col.isEmpty) continue
@@ -315,9 +355,10 @@ object NarrowSatin {
     @Volatile var colSeam: Boolean = System.getenv("SATIN_ALT_COLSEAM") == "1"
 
     private fun columnsSatin(regionMm: Polygon, thread: EmbThread): List<Satin> {
-        val lines = centerlines(regionMm); if (lines.size < 2) return emptyList()
+        val lines = centerlines(regionMm); if (lines.size < 2) { Stats.colLog.add("${regionMm.area.toInt()}\t-1\t-\tcenterlines<2\t${lines.size}\t"); return emptyList() }
         val chains = chains(lines)
-        val cols = runCatching { columns(regionMm, chains) }.getOrNull() ?: return emptyList()
+        val cols = runCatching { if (tyJoints) tyColumns(regionMm, chains) else columns(regionMm, chains) }
+            .onFailure { Stats.colLog.add("${regionMm.area.toInt()}\t-1\t-\tcolumns-failed\t${it.javaClass.simpleName}: ${it.message?.take(80)}\t") }.getOrNull() ?: return emptyList()
         val ends = chains.flatMap { listOf(it.first(), it.last()) }
         fun stripe(k: Int) = listOf(chains[k].first(), chains[k].last()).any { e -> ends.count { it.distance(e) < NODE_MM } == 1 }
         val out = ArrayList<Satin>()
