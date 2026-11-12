@@ -533,6 +533,9 @@ Mirror back to OFF in every design (no design below OFF). Travel uncovered above
 trigger). Jumps: mean 21.56 → 22.99, largest increase +14 (c25-botanical-fern-flat 70 → 84). Guards cost satin 86856 →
 85331mm² (−1.8%) against the unguarded SIMPLE run. The SIMPLE "not a band" count is now correct (0; harness fix).
 
+**User decision 2026-11-13:** the SIMPLE v2 jump increase is accepted — +1.4 strict same-colour jumps per design
+(2717 → 2897 over 126 designs, mean 21.56 → 22.99). No SE400 sew-out files are made yet (separate decision pending).
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output
