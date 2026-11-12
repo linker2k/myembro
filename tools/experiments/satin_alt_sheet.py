@@ -22,8 +22,12 @@ def crop(img):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("run", type=Path); ap.add_argument("sheet", type=Path); ap.add_argument("--copy-results", type=Path)
+    ap.add_argument("--results", type=Path, help="combined results file (default <run>/results.json)")
+    ap.add_argument("--ids", default="", help="comma list: only these cases, in this order")
     a = ap.parse_args()
-    rows = json.loads((a.run / "results.json").read_text())
+    rows = json.loads((a.results or a.run / "results.json").read_text())
+    if a.ids:
+        by = {r["id"]: r for r in rows}; rows = [by[i] for i in a.ids.split(",")]
     print("| case | " + " | ".join(f"{label} OFF→ON" for _, label in KEYS) + " |")
     print("|---" * (len(KEYS) + 1) + "|")
     for r in rows:

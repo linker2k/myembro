@@ -233,6 +233,15 @@ object VectorArt {
     private fun footprint(shape: Shape): Geometry = listOfNotNull(
         shape.fill?.let { fillGeometry(shape) }, shape.stroke?.let { strokeGeometry(shape) }).let { UnaryUnionOp.union(it) }
 
+    /** Everything the art paints, in render's centred mm (same transform as [render] at [widthMm]); measurement use. */
+    fun footprintMm(art: Art, widthMm: Double): Geometry {
+        val all = UnaryUnionOp.union(art.shapes.map(::footprint))
+        val b = all.envelopeInternal
+        val scale = widthMm / b.width
+        return org.locationtech.jts.geom.util.AffineTransformation.translationInstance(-(b.minX + b.maxX) / 2, -(b.minY + b.maxY) / 2)
+            .scale(scale, scale).transform(all)
+    }
+
     /** Same painted envelope used by render, for the shared picture-width policy. */
     fun aspectRatio(art: Art): Double {
         val bounds = UnaryUnionOp.union(art.shapes.map(::footprint)).envelopeInternal
@@ -254,7 +263,8 @@ object VectorArt {
     fun render(art: Art, widthMm: Double, rules: Rules = Rules(), name: String = "Art", removeOverlaps: Boolean = true,
         regionOverride: ((RegionInput) -> StitchTypeRule.RegionStitches?)? = null,
         captureRegions: Boolean = false, hoop: io.github.linker2k.myembro.engine.edit.HoopSpec = io.github.linker2k.myembro.engine.edit.HoopSpec.H100,
-        myThreads: MyThreads = art.myThreads, narrowSatin: NarrowSatin.Experiment = NarrowSatin.Experiment.OFF): Result {
+        myThreads: MyThreads = art.myThreads, narrowSatin: NarrowSatin.Experiment = NarrowSatin.Experiment.OFF,
+        /** ON only for these shape indices (null = all); used by [NarrowSatin.renderGuarded]. */ narrowShapes: Set<Int>? = null): Result {
         require(widthMm.isFinite() && widthMm > 0)
         val fills = art.shapes.map { shape -> shape.fill?.let { fillGeometry(shape) } }
         val strokes = art.shapes.map { shape -> shape.stroke?.let { strokeGeometry(shape) } }
@@ -333,7 +343,7 @@ object VectorArt {
             for (piece in (0 until visible.numGeometries).map { visible.getGeometryN(it) }.filterIsInstance<Polygon>()) {
                 val previousType=rules.classify(piece,scale)
                 val type = SmallRegionStitches.type(StitchTypeRule.maxWidth(piece)*scale,previousType)
-                if (narrowSatin == NarrowSatin.Experiment.ON && type == StitchTypeRule.Type.TATAMI && regionOverride == null) {
+                if (narrowSatin == NarrowSatin.Experiment.ON && (narrowShapes == null || index in narrowShapes) && type == StitchTypeRule.Type.TATAMI && regionOverride == null) {
                     val pieceMm = toMm.transform(piece)
                     val split = NarrowSatin.split(pieceMm as Polygon, thread)
                     // Priority 1 (user): a split must not add jumps. One tatami remainder, and every satin reached by
@@ -380,11 +390,11 @@ object VectorArt {
                             parts += Part(index, role, StitchTypeRule.Type.SATIN, thread, w, rgb, StitchTypeRule.widths(src, 1 / scale),
                                 boundaryPaths(nextSatin.regionMm), satinId, null, SatinCoverage.Border.NONE, nextSatin.regionMm.area)
                         }
-                        if (left.isEmpty() && groups.size > mark) continue
+                        if (left.isEmpty() && groups.size > mark) { if (wideParts > 0) NarrowSatin.Stats.mixedPieces++; continue }
                     }
                 }
                 emit(index, role, piece, thread, w, rgb, type, satin = {
-                    (if (narrowSatin == NarrowSatin.Experiment.ON) NarrowSatin.whole(toMm.transform(piece), thread) else null)
+                    (if (narrowSatin == NarrowSatin.Experiment.ON && (narrowShapes == null || index in narrowShapes)) NarrowSatin.whole(toMm.transform(piece), thread) else null)
                         ?: RegionSatin.groups(toMm.transform(piece), { x, y -> Point(Units.mmToPixels(x), Units.mmToPixels(y)) }, thread).orEmpty()
                 }, retainedSmall=previousType==StitchTypeRule.Type.RUNNING)
             }

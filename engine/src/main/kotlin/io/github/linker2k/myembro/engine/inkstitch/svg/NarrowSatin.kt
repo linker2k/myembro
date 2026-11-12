@@ -229,6 +229,7 @@ object NarrowSatin {
             val made = runCatching { FillToSatin.convert(toPx(poly) as Polygon, rungs.map { r -> r.coordinates.map { px(it.x, it.y) } }) }
                 .onFailure { dbg { "fork col $k f2s fail $it" } }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
             sections += made.map { s -> StrokeToSatin.Section(s.left, s.right, s.rungs.map { it.first() to it.last() }) }
+            lastSections = sections.toList()
         }
         val median = StitchTypeRule.medianWidth(regionMm)
         val routed = runCatching { AutoSatin.route(sections, thread, SatinUnderlayPolicy.withDefault(SatinParameters(), median)) }.getOrNull() ?: return null
@@ -261,7 +262,7 @@ object NarrowSatin {
             val lines = if (reversed) traced.reversed().map { it.reversed() } else traced
             val made = if (forkSplit && lines.size >= 2) forked(regionMm, lines, thread, phase)?.let { checked(regionMm, it) }
                 else single(regionMm, lines, thread, phase)
-            if (made != null) { dbg { "variant phase=$phase reversed=$reversed" }; return made }
+            if (made != null) { dbg { "variant phase=$phase reversed=$reversed" }; Stats.record(lastSections); return made }
         }
         return null
     }
@@ -274,6 +275,7 @@ object NarrowSatin {
             FillToSatin.convert(shapePx, rungs.map { r -> r.coordinates.map { px(it.x, it.y) } })
         }.onFailure { dbg { "f2s fail $it" } }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
         val asStroke = sections.map { s -> StrokeToSatin.Section(s.left, s.right, s.rungs.map { it.first() to it.last() }) }
+        lastSections = asStroke
         val median = StitchTypeRule.medianWidth(regionMm)
         val routed = runCatching { AutoSatin.route(asStroke, thread, SatinUnderlayPolicy.withDefault(SatinParameters(), median)) }.getOrNull()
             ?: return null
@@ -360,6 +362,98 @@ object NarrowSatin {
         val out = ArrayList<Coordinate>(); var u = dst
         while (u != -1) { out += when (u) { src -> a; dst -> b; else -> v[u] }; u = prev[u] }
         return out.reversed()
+    }
+
+    /** Same-colour jumps of a finished pattern as (from, to) in its own 0.1mm coordinates ÷ 10 = mm. A move after a
+     * trim or colour change is not counted (new thread); a JUMP run followed by a stitch in the same thread is one jump. */
+    fun sameColorJumps(p: io.github.linker2k.myembro.engine.model.EmbPattern): List<Pair<Coordinate, Coordinate>> {
+        val out = ArrayList<Pair<Coordinate, Coordinate>>()
+        var last: io.github.linker2k.myembro.engine.model.Stitch? = null; var moving = false; var fresh = true
+        for (s in p.stitches) when (s.command) {
+            io.github.linker2k.myembro.engine.model.Command.STITCH -> {
+                if (moving && !fresh && last != null) out += Coordinate(last.x / 10.0, last.y / 10.0) to Coordinate(s.x / 10.0, s.y / 10.0)
+                moving = false; fresh = false; last = s
+            }
+            io.github.linker2k.myembro.engine.model.Command.JUMP -> moving = true
+            io.github.linker2k.myembro.engine.model.Command.COLOR_CHANGE -> { fresh = true; moving = false }
+            else -> {}
+        }
+        return out
+    }
+
+    /** Shape index whose emitted region is nearest to [c] (mm, render coordinates); -1 if none within 1mm. */
+    fun shapeAt(parts: List<Pair<Int, Geometry>>, c: Coordinate): Int {
+        val p = factory.createPoint(c)
+        return parts.minByOrNull { it.second.distance(p) }?.takeIf { it.second.distance(p) <= 1.0 }?.first ?: -1
+    }
+
+    fun partGeometries(r: VectorArt.Result): List<Pair<Int, Geometry>> = r.parts.filter { it.paths.isNotEmpty() }.map {
+        it.shape to io.github.linker2k.myembro.engine.geometry.PolygonRegion.fromPaths(it.paths, io.github.linker2k.myembro.engine.geometry.FillRule.EVEN_ODD).geometry
+    }.filter { !it.second.isEmpty }
+
+    /** Jumps touching each shape (from or to end), by shape index. */
+    fun jumpsPerShape(r: VectorArt.Result, parts: List<Pair<Int, Geometry>>): Map<Int, Int> =
+        sameColorJumps(r.pattern).flatMap { (a, b) -> setOf(shapeAt(parts, a), shapeAt(parts, b)) }.groupingBy { it }.eachCount()
+
+    /**
+     * User rule (one jump = one hand cut): ON may never add a same-colour jump. Renders OFF, then ON for every shape;
+     * any shape touched by more jumps than under OFF goes back to OFF, re-render, up to 4 rounds; if the total still
+     * exceeds OFF, the result is OFF. Returns the result and the shapes left ON.
+     */
+    fun renderGuarded(render: (Set<Int>?, Experiment) -> VectorArt.Result, shapeCount: Int): Pair<VectorArt.Result, Set<Int>> {
+        val off = render(null, Experiment.OFF)
+        val offParts = partGeometries(off)
+        val offTotal = sameColorJumps(off.pattern).size
+        val offPer = jumpsPerShape(off, offParts)
+        var shapes = (0 until shapeCount).toSet()
+        repeat(4) {
+            val on = render(shapes, Experiment.ON)
+            val onPer = jumpsPerShape(on, offParts)
+            val bad = shapes.filter { (onPer[it] ?: 0) > (offPer[it] ?: 0) }.toSet()
+            val total = sameColorJumps(on.pattern).size
+            if (bad.isEmpty() && total <= offTotal) return on to shapes
+            if (bad.isEmpty()) return off to emptySet()
+            shapes = shapes - bad
+            if (shapes.isEmpty()) return off to emptySet()
+        }
+        val on = render(shapes, Experiment.ON)
+        return if (sameColorJumps(on.pattern).size <= offTotal) on to shapes else off to emptySet()
+    }
+
+    private var lastSections: List<StrokeToSatin.Section> = emptyList()
+
+    /**
+     * Measurement only (exp/satin-alt "patchwork" metrics; never read by generation). Reset before a render.
+     * [angles]: per accepted piece, for each pair of its satin sections, the angle (0–90°) between their closest
+     * stitch rows when those rows' midpoints are within [ADJACENT_MM]. [mixedPieces]: pieces sewn as tatami + satin.
+     */
+    object Stats {
+        const val ADJACENT_MM = 1.0 // measurement-only adjacency; unverified (미확인)
+        val angles = java.util.Collections.synchronizedList(mutableListOf<Double>())
+        @Volatile var mixedPieces = 0
+        fun reset() { angles.clear(); mixedPieces = 0 }
+        fun record(sections: List<StrokeToSatin.Section>) {
+            if (sections.size < 2) return
+            val rows = sections.map { s ->
+                io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.routingPairs(s.left, s.right, SatinParameters(),
+                    s.rungs.map { io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(it.first, it.second) })
+            }
+            val limit = Units.mmToPixels(ADJACENT_MM)
+            for (i in rows.indices) for (j in i + 1 until rows.size) {
+                var best = Double.POSITIVE_INFINITY; var angle = 0.0
+                for ((a1, b1) in rows[i]) for ((a2, b2) in rows[j]) {
+                    val d = hypot((a1.x + b1.x - a2.x - b2.x) / 2, (a1.y + b1.y - a2.y - b2.y) / 2)
+                    if (d < best) {
+                        best = d
+                        val t1 = Math.atan2(b1.y - a1.y, b1.x - a1.x); val t2 = Math.atan2(b2.y - a2.y, b2.x - a2.x)
+                        var diff = Math.toDegrees(Math.abs(t1 - t2)) % 180.0
+                        if (diff > 90) diff = 180 - diff
+                        angle = diff
+                    }
+                }
+                if (best <= limit) angles += angle
+            }
+        }
     }
 
     private fun fmt(value: Double) = String.format(Locale.ROOT, "%.6g", value)

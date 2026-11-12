@@ -101,7 +101,7 @@ object SatinAltMeasure {
         val report = checked.getOrNull()?.report ?: SewoutCheck.checkPes(bytes, options = SewoutOptions(hoop = hoop, origin = DesignOrigin.APP_GENERATED))
         // Mirror pairs about x = 0 (designs are centred): centroids within 0.5mm after mirroring, areas within 5%
         // (measurement-only tolerances). A pair matches when both parts got the same stitch type.
-        val shapes = result.parts.filter { it.paths.isNotEmpty() }.map { it to PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }
+        val shapes = result.parts.filter { it.paths.isNotEmpty() }.map { it to PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }.filter { (_, g) -> !g.isEmpty && g.area > 0 }
             .map { (part, g) -> Triple(part, g.centroid.coordinate, g.area) }
         var mirrorPairs = 0; var mirrorSame = 0
         for ((part, c, area) in shapes) if (c.x > 0.5) {
@@ -119,6 +119,112 @@ object SatinAltMeasure {
             put("cell05_max", cells.values.maxOrNull() ?: 0)
             put("blockers", report.severityCounts[Severity.BLOCKER] ?: 0)
             put("blocking_codes", JsonArray(report.findings.filter { it.severity == Severity.BLOCKER }.map { JsonPrimitive(it.code.toString()) }.distinct()))
+        }
+    }
+
+    private class Case(val art: VectorArt.Art, val width: Double, val hoop: HoopSpec)
+    private fun loadCase(input: File, key: String): Case {
+        val manifest = Json.parseToJsonElement(File("app/src/main/assets/samples/manifest.json").readText())
+            .jsonObject.getValue("samples").jsonArray.map { it.jsonObject }
+        val catalog = Json.parseToJsonElement(File("tools/samples/catalog.json").readText()).jsonObject.getValue("designs").jsonArray.map { it.jsonObject }
+        val id = if (key == "c29-dark58") "c29-mandala-lotus" else key
+        val entry = catalog.first { it.getValue("id").jsonPrimitive.content == id }
+        val sample = manifest.first { it.getValue("file") == entry.getValue("file") }
+        var art = VectorArt.parseSvg(File(input, "$id.svg").readText())
+        var fit = sample.getValue("fitMm").jsonArray.map { it.jsonPrimitive.double }
+        if (key == "c29-dark58") {
+            val dark = art.shapes.mapNotNull { it.fill }.minBy { (it shr 16 and 255) * 299 + (it shr 8 and 255) * 587 + (it and 255) * 114 }
+            art = art.copy(shapes = art.shapes.filter { it.fill == dark }.map { it.copy(stroke = null) }); fit = listOf(58.0, 58.0)
+        }
+        val hoop = mapOf(listOf(100, 100) to HoopSpec.H100, listOf(130, 180) to HoopSpec.H130x180)
+            .getValue(entry.getValue("hoopMm").jsonArray.map { it.jsonPrimitive.int })
+        return Case(art, min(fit[0], fit[1] / VectorArt.aspectRatio(art)), hoop)
+    }
+
+    /**
+     * Why ON adds same-colour jumps. Pieces = OFF parts (whole visible pieces). Each jump's ends are mapped to pieces;
+     * ON jumps not matched by an OFF jump with the same piece pair are classified: WITHIN (same piece: split/route
+     * inside a piece), ENDPOINT (OFF moved between the same two pieces without a jump: a changed piece end/start turned
+     * a short stitched move into a jump), ORDER (OFF never moved directly between these pieces). <out>/<id>.jumps.json.
+     */
+    private fun jumpCheck(input: File, out: File, ids: List<String>) {
+        out.mkdirs()
+        for (key in ids) {
+            val c = loadCase(input, key)
+            val off = VectorArt.render(c.art, c.width, name = key, hoop = c.hoop)
+            NarrowSatin.Stats.reset()
+            val on = VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = NarrowSatin.Experiment.ON)
+            val mixed = NarrowSatin.Stats.mixedPieces
+            val pieces = off.parts.filter { it.paths.isNotEmpty() }.map { PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }
+            val tree = org.locationtech.jts.index.strtree.STRtree().apply { pieces.forEachIndexed { i, g -> if (!g.isEmpty) insert(g.envelopeInternal.apply { expandBy(1.0) }, i) } }
+            fun piece(c: Coordinate): Int {
+                val pt = factory.createPoint(c)
+                @Suppress("UNCHECKED_CAST") val near = tree.query(org.locationtech.jts.geom.Envelope(c)) as List<Int>
+                return near.minByOrNull { pieces[it].distance(pt) }?.takeIf { pieces[it].distance(pt) <= 1.0 } ?: -1
+            }
+            fun jumps(r: VectorArt.Result) = NarrowSatin.sameColorJumps(r.pattern).map { (a, b) -> piece(a) to piece(b) }
+            val offJ = jumps(off).groupingBy { it }.eachCount().toMutableMap()
+            val onJ = jumps(on)
+            // OFF stitched (no jump) moves between different pieces.
+            val stitched = HashSet<Pair<Int, Int>>(); var prev: Int? = null
+            for (st in off.pattern.stitches) when (st.command) {
+                Command.STITCH -> { val k = piece(Coordinate(st.x / 10.0, st.y / 10.0)); if (prev != null && prev != k && k >= 0) stitched += prev!! to k; if (k >= 0) prev = k }
+                else -> prev = null
+            }
+            var within = 0; var endpoint = 0; var order = 0; var matched = 0
+            for (j in onJ) {
+                val left = offJ[j] ?: 0
+                if (left > 0) { offJ[j] = left - 1; matched++; continue }
+                when { j.first == j.second -> within++; j in stitched -> endpoint++; else -> order++ }
+            }
+            val removed = offJ.values.sum()
+            val row = buildJsonObject {
+                put("id", key); put("off_jumps", jumps(off).size); put("on_jumps", onJ.size); put("matched", matched)
+                put("on_extra_within", within); put("on_extra_endpoint", endpoint); put("on_extra_order", order)
+                put("off_jumps_removed", removed); put("mixed_pieces", mixed)
+            }
+            File(out, "$key.jumps.json").writeText(row.toString() + "\n"); println("JUMPS $row"); System.out.flush()
+        }
+    }
+
+    /**
+     * Needle-down moves outside the source (user rule 11-12: travel only inside shapes, jumps across gaps):
+     * total length (mm) of STITCH→STITCH segments beyond footprint + [SatinCoverage.allowedDistanceMm], OFF and ON.
+     * Writes <out>/<id>.travel.json per case; skips existing.
+     */
+    private fun travelCheck(input: File, out: File, ids: List<String>) {
+        out.mkdirs()
+        val manifest = Json.parseToJsonElement(File("app/src/main/assets/samples/manifest.json").readText())
+            .jsonObject.getValue("samples").jsonArray.map { it.jsonObject }
+        val catalog = Json.parseToJsonElement(File("tools/samples/catalog.json").readText()).jsonObject.getValue("designs").jsonArray.map { it.jsonObject }
+        for (key in ids) {
+            val done = File(out, "$key.travel.json"); if (done.isFile) continue
+            val id = if (key == "c29-dark58") "c29-mandala-lotus" else key
+            val entry = catalog.first { it.getValue("id").jsonPrimitive.content == id }
+            val sample = manifest.first { it.getValue("file") == entry.getValue("file") }
+            var art = VectorArt.parseSvg(File(input, "$id.svg").readText())
+            var fit = sample.getValue("fitMm").jsonArray.map { it.jsonPrimitive.double }
+            if (key == "c29-dark58") {
+                val dark = art.shapes.mapNotNull { it.fill }.minBy { (it shr 16 and 255) * 299 + (it shr 8 and 255) * 587 + (it and 255) * 114 }
+                art = art.copy(shapes = art.shapes.filter { it.fill == dark }.map { it.copy(stroke = null) }); fit = listOf(58.0, 58.0)
+            }
+            val width = min(fit[0], fit[1] / VectorArt.aspectRatio(art))
+            val hoop = mapOf(listOf(100, 100) to HoopSpec.H100, listOf(130, 180) to HoopSpec.H130x180)
+                .getValue(entry.getValue("hoopMm").jsonArray.map { it.jsonPrimitive.int })
+            val allowed = VectorArt.footprintMm(art, width).buffer(SatinCoverage.allowedDistanceMm)
+            val row = buildJsonObject {
+                put("id", key)
+                for (mode in NarrowSatin.Experiment.entries) {
+                    NarrowSatin.Stats.reset()
+                    val lines = needleLines(VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = mode).pattern)
+                    put("${mode.name}_mixed_pieces", NarrowSatin.Stats.mixedPieces)
+                    put("${mode.name}_adjacent_angles", JsonArray(NarrowSatin.Stats.angles.map { JsonPrimitive("%.1f".format(it).toDouble()) }))
+                    var len = 0.0
+                    for (c in lines.chunked(2000)) len += diff(factory.createMultiLineString(c.toTypedArray()), allowed).length
+                    put("${mode.name}_travel_outside_mm", "%.2f".format(len).toDouble())
+                }
+            }
+            done.writeText(row.toString() + "\n"); println("TRAVEL $row"); System.out.flush()
         }
     }
 
@@ -145,6 +251,13 @@ object SatinAltMeasure {
     }
 
     @JvmStatic fun main(args: Array<String>) {
+        if (args[0] == "png") { // png <out> <id,...>: render saved OFF/ON PES (for runs made with SATIN_ALT_PNG=0)
+            for (id in args[2].split(',')) for (m in NarrowSatin.Experiment.entries)
+                png(PesReader.read(File(args[1], "$id-${m.name}.pes").readBytes()), File(args[1], "$id-${m.name}.png"))
+            return
+        }
+        if (args[0] == "jumpcheck") { jumpCheck(File(args[1]), File(args[2]), args[3].split(',')); return }
+        if (args[0] == "travelcheck") { travelCheck(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "offcheck") { offCheck(File(args[1]), args[2].split(','), args.getOrNull(3)?.let(::File)); return }
         val input = File(args[0]); val out = File(args[1]).apply { mkdirs() }
         val manifest = Json.parseToJsonElement(File("app/src/main/assets/samples/manifest.json").readText())
@@ -170,20 +283,26 @@ object SatinAltMeasure {
                 put("id", key); put("width_mm", "%.1f".format(width).toDouble())
                 for (mode in NarrowSatin.Experiment.entries) {
                     val t0 = System.nanoTime()
-                    val r = VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = mode)
+                    // SATIN_ALT_GUARD=1: ON through NarrowSatin.renderGuarded (shapes that add jumps stay OFF).
+                    val guard = System.getenv("SATIN_ALT_GUARD") == "1" && mode == NarrowSatin.Experiment.ON
+                    var shapesOn: Set<Int>? = null
+                    val r = if (guard) NarrowSatin.renderGuarded({ shapes, m -> VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = m, narrowShapes = shapes) }, art.shapes.size)
+                        .also { shapesOn = it.second }.first
+                        else VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = mode)
                     val ms = (System.nanoTime() - t0) / 1_000_000
-                    val c = VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = mode, captureRegions = true)
+                    val c = VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = if (guard && shapesOn!!.isEmpty()) NarrowSatin.Experiment.OFF else mode,
+                        narrowShapes = shapesOn, captureRegions = true)
                     val m = metrics(r, c, hoop)
                     put(mode.name, JsonObject(m + ("render_ms" to JsonPrimitive(ms))))
                     val pes = PesWriter.write(PesWriter.prepareForOutput(r.pattern), PesWriteSettings(hoop = HoopSpec.H130x180))
                     File(out, "$key-${mode.name}.pes").writeBytes(pes)
-                    png(PesReader.read(pes), File(out, "$key-${mode.name}.png"))
+                    if (System.getenv("SATIN_ALT_PNG") != "0") png(PesReader.read(pes), File(out, "$key-${mode.name}.png"))
                     println("DONE $key $mode $m"); System.out.flush()
                 }
             }
             done.writeText(row.toString() + "\n")
         }
-        val rows = JsonArray(args[2].split(',').map { Json.parseToJsonElement(File(out, "$it.json").readText()) })
+        val rows = JsonArray(args[2].split(',').mapNotNull { File(out, "$it.json").takeIf(File::isFile)?.let { f -> Json.parseToJsonElement(f.readText()) } })
         File(out, "results.json").writeText(Json { prettyPrint = true }.encodeToString(JsonArray.serializer(), rows) + "\n")
     }
 }

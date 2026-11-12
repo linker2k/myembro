@@ -383,3 +383,9 @@ tasks.register<JavaExec>("fontBranchMeasure") {
     maxHeapSize = "3g"
     args((providers.gradleProperty("measureArgs").orElse("").get()).split(' '))
 }
+
+// exp/satin-alt: classpath for directly launched measurement JVMs (parallel cases without concurrent Gradle builds).
+tasks.register("satinAltClasspath") {
+    dependsOn(tasks.named("testClasses"))
+    doLast { file(providers.gradleProperty("satinAltClasspath").get()).writeText(sourceSets.test.get().runtimeClasspath.asPath) }
+}

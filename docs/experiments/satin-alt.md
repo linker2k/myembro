@@ -163,6 +163,51 @@ to the envelope, so mirrored pieces can fall on either side of 1.0mm. Not change
 mirror-invariant width sampling, or classify both members of a mirror pair alike.
 OFF identity: 11/11 `main_after=true`. Tests: `inkstitch.svg.*` 162 passed.
 
+### Stage 4: all 126 app samples (catalog fitMm/hoopMm; the 10 line drawings have no SVG)
+
+Run: one JVM per case, 2 at a time, `nice -n 10`, per-case JSON (`SatinAltMeasure`; `travelcheck` and `jumpcheck`
+passes), then `python3 tools/experiments/satin_alt_summary.py <run> docs/experiments/satin-alt/results-126.json`.
+Sheet of the 10 designs whose hand-cut count changed most: `~/myembro-private/reports/satin-alt-126.png`
+(the preview canvas is 108mm, so F-sheet-130x180 is cut off).
+
+| metric (126 designs) | OFF | ON | designs changed | ON better | ON worse |
+|---|---|---|---|---|---|
+| same-colour jumps* | 3021 | 3078 | 40 | 13 | **27** |
+| jump length mm | 71362 | 77026 | 91 | 9 | 82 |
+| lock sites | 6348 | 6452 | 37 | 13 | 24 |
+| satin mm² | 55039 | 91430 | 92 | 91 | 1 |
+| stitches < 0.5mm | 313113 | 273372 | 91 | 83 | 8 |
+| thread outside mm² | 1075.0 | 1010.1 | 41 | 33 | 8 |
+| gap mm² | 1460.3 | 1432.9 | 48 | 30 | 18 |
+| blockers | 0 | 0 | 0 | – | – |
+| mirror pairs same / pairs | 236/237 | 210/233 | 17 | 2 | 15 |
+| designs with a 0.5mm cell ≥ 16 (P7 warning) | 13 | 11 | – | – | new: 14-rabbit, 50-bicycle |
+| needle-down travel outside the source (> 0.27mm), mm | 110.7 (26 designs) | 105.7 (26 designs) | – | – | – |
+| pieces mixing tatami + satin | 0 | 50 (35 designs) | – | – | – |
+
+\* The summary metric also counts the first move after a colour change (equal in OFF and ON, so deltas hold, totals
+are high). `jumpcheck` uses the strict same-thread definition (`NarrowSatin.sameColorJumps`).
+
+Adjacent satin sections inside a piece (patchwork metric b): angle between the closest stitch rows of two sections whose
+rows are within 1.0mm (measurement-only adjacency): n = 757 in 91 designs, median 52.4°, p90 83.8°, p99 89.4°;
+0–15° 25, 15–30° 83, 30–45° 176, 45–60° 167, 60–90° 306. No threshold is used (**unverified, 미확인**): fork columns
+meet at the stroke angle by design, so a font baseline (same metric over Ink/Stitch glyph columns) is needed first.
+
+**Jump increase: +57 in 27 designs — user decision 2026-11-12: not important, not an acceptance criterion.** The default result is ON without the guard (the table above). Decomposition (kept for reference) (`jumpcheck`, strict definition, the 27 designs: OFF 1441 →
+ON 1511, +70): ON jumps not matched by an OFF jump between the same two pieces are WITHIN a piece **0**, ENDPOINT
+(OFF stitched between those pieces, ON's changed piece end/start made it a jump) **178** in 23 designs, ORDER (OFF never
+moved directly between them; the sequence of pieces visited changed) **215** in 24 designs; OFF jumps that disappeared
+323. The in-piece guards hold; the regression is between pieces: a satin piece ends elsewhere than its tatami did, the
+next piece starts nearest to that end, and the chain of nearest starts shifts. Mirror drop (236 → 210, unverified
+cause, 미확인): ON decisions depend on where the previous piece ended (first-move and travel guards), and pieces are sewn
+in document order, which is not mirror-symmetric.
+
+Optional guard, recorded only (not the default: it returns satin to OFF) (`NarrowSatin.renderGuarded`, harness `SATIN_ALT_GUARD=1`): render OFF; render ON; every shape touched (either end)
+by more strict same-colour jumps than under OFF goes back to OFF; re-render, ≤ 4 rounds; if the total still exceeds OFF,
+the whole design is OFF. Rerun on the 27 designs:
+
+Rerun of the 27 designs in progress at commit time; results will be added as an option record.
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output
