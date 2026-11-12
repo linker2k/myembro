@@ -292,7 +292,11 @@ object SatinAltMeasure {
             println("COLS accepted ${NarrowSatin.Stats.columnsAccepted} logged ${NarrowSatin.Stats.colLog.size} satin_parts $satinIds blockers ${checked.getOrNull()?.report?.severityCounts?.get(Severity.BLOCKER) ?: ("write rejected: " + checked.exceptionOrNull()?.message)}")
             val footprint = UnaryUnionOp.union(r.parts.filter { it.paths.isNotEmpty() }.map { PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry })
                 .let { g -> UnaryUnionOp.union((0 until g.numGeometries).map(g::getGeometryN).filter { it is org.locationtech.jts.geom.Polygonal }) ?: factory.createPolygon() }
-            println("COLS gap_mm2 %.2f".format(uncovered(footprint, lines)))
+            val cells = HashMap<Long, Int>()
+            for (st in r.pattern.stitches) if (st.command == Command.STITCH) cells.merge(Math.floorDiv(st.x, 5).toLong() shl 32 or (Math.floorDiv(st.y, 5).toLong() and 0xffffffffL), 1, Int::plus)
+            val satinArea = r.parts.filter { it.method == StitchTypeRule.Type.SATIN }.sumOf { it.areaMm2 }
+            println("COLS gap_mm2 %.2f cell05_max %d satin_region_mm2 %.1f blockers %s".format(uncovered(footprint, lines), cells.values.maxOrNull() ?: 0, satinArea,
+                checked.getOrNull()?.report?.severityCounts?.get(Severity.BLOCKER)?.toString() ?: (if (checked.isSuccess) "0" else "write rejected")))
             val pes = PesWriter.write(PesWriter.prepareForOutput(r.pattern), PesWriteSettings(hoop = HoopSpec.H130x180))
             File(args[2].replace(".tsv", ".pes")).writeBytes(pes); png(PesReader.read(pes), File(args[2].replace(".tsv", ".png")))
             return

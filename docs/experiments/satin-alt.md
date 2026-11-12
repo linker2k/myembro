@@ -321,6 +321,26 @@ F-sheet yellow wavy band corner and bottom yellow fan: the 45 passing ON pieces 
 (preview pixels ↔ render coordinates not built). Likely reason (**unverified, 미확인**): the limit is a per-column p90,
 so a fan that occupies under 10% of a long column's rows does not move it.
 
+Closing the seam gaps (measurement only, no rule adopted):
+
+Basis: `FontBranchMeasure` over T Y V K X W M A E F H (`font-joints-TYV.tsv`, 4458 rows). Length of a column's centerline
+end inside its neighbour (END), glyphs with ≤ 3 columns (n = 89): **p50 0.52, p90 1.46, p99 3.57mm** (÷ neighbour width
+p90 0.69). All glyphs together give p90 16.6mm because decorative fonts lay columns along each other; not a joint value.
+
+Tiger stripe network (79 columns), `colcheck`, `SATIN_ALT_BAND=1 SATIN_ALT_COLS=1`:
+
+| variant | accepted | RUNNING | coverage | outside | band | TATAMI | design gap mm² | 0.5mm cell max | blockers |
+|---|---|---|---|---|---|---|---|---|---|
+| overlap 0.54 (current) | 6 | 31 | 25 | 5 | 8 | 4 | 75.11 | – | 0 |
+| overlap 1.46 (font p90, `SATIN_ALT_OVERLAP`) | 4 | 31 | 7 | **23** | 9 | 5 | 74.43 | 17 | 0 |
+| 1.46 + thin cells merged into the longest-boundary neighbour (`SATIN_ALT_MERGETHIN=1`) | 4 | 41* | 5 | 18 | 7 | 4 | 73.85 | 17 | 0 |
+
+\* includes the 10 emptied (merged) columns. A longer overlap closes most seam gaps but the extended column ends now leave
+the column at concave corners (straight rows between rails), so "outside" takes over; merging thin cells does not make
+the receiving columns pass. Neither closes the problem. Crop: `~/myembro-private/reports/satin-alt-tiger-seam.png`.
+Per-column logs: `tiger-columns-overlap146*.tsv`. Next candidate (not tried): a joint handled like font T/Y — the ending
+column's rails end on the through column's edge (shared rail points), not a Voronoi seam.
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output

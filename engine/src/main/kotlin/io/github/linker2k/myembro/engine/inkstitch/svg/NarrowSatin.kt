@@ -156,6 +156,9 @@ object NarrowSatin {
      * (docs/experiments/satin-alt/font-branches.tsv; FontBranchMeasure).
      */
     const val FORK_OVERLAP_MM = 0.54
+    /** Measurement override (SATIN_ALT_OVERLAP mm); default [FORK_OVERLAP_MM]. Font simple-glyph END p90 = 1.46mm. */
+    @Volatile var forkOverlapMm: Double = System.getenv("SATIN_ALT_OVERLAP")?.toDoubleOrNull() ?: FORK_OVERLAP_MM
+    @Volatile var mergeThin: Boolean = System.getenv("SATIN_ALT_MERGETHIN") == "1"
     /** Centerline endpoints closer than this are one graph node. Unverified (미확인): 3 raster pixels. */
     private const val NODE_MM = 3 * PIXEL_MM
 
@@ -217,8 +220,20 @@ object NarrowSatin {
             val cell = diagram.getGeometryN(i); val site = cell.userData as Coordinate
             sites[site]?.let { cells[it] += cell }
         }
-        val owned = cells.map { org.locationtech.jts.operation.union.UnaryUnionOp.union(it).intersection(regionMm) }
-        return owned.map { it.buffer(FORK_OVERLAP_MM).intersection(regionMm) }
+        val owned = cells.map { org.locationtech.jts.operation.union.UnaryUnionOp.union(it).intersection(regionMm) }.toMutableList()
+        if (mergeThin) {
+            // SATIN_ALT_MERGETHIN=1 (measurement): a cell the shared rule calls RUNNING (median < 1.0mm) joins the
+            // neighbour it shares the longest boundary with; its own column becomes empty.
+            for (i in owned.indices) {
+                val g = owned[i]; if (g.isEmpty || g.area <= 0) continue
+                if (StitchTypeRule.classify(g, 1.0) != StitchTypeRule.Type.RUNNING) continue
+                val near = g.buffer(0.05)
+                val j = owned.indices.filter { it != i && !owned[it].isEmpty }.maxByOrNull { near.intersection(owned[it]).area } ?: continue
+                if (near.intersection(owned[j]).area <= 0) continue
+                owned[j] = owned[j].union(g); owned[i] = factory.createPolygon()
+            }
+        }
+        return owned.map { if (it.isEmpty) it else it.buffer(forkOverlapMm).intersection(regionMm) }
     }
 
     private fun forked(regionMm: Polygon, lines: List<List<Coordinate>>, thread: EmbThread, phase: Double): List<StitchGroup>? {
@@ -226,6 +241,7 @@ object NarrowSatin {
         val cols = columns(regionMm, chains)
         val sections = ArrayList<StrokeToSatin.Section>()
         for ((k, col) in cols.withIndex()) {
+            if (col.isEmpty) continue
             val poly = (0 until col.numGeometries).map(col::getGeometryN).filterIsInstance<Polygon>().maxByOrNull { it.area } ?: return null
             val rungs = rungs(poly, listOf(chains[k]), phase).ifEmpty { dbg { "fork col $k no rungs" }; return null }
             val made = runCatching { FillToSatin.convert(toPx(poly) as Polygon, rungs.map { r -> r.coordinates.map { px(it.x, it.y) } }) }
