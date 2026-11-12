@@ -362,3 +362,24 @@ tasks.register<JavaExec>("satinUnderlayMeasure") {
     systemProperty("java.awt.headless", "true")
     args((providers.gradleProperty("measureArgs").orElse("/home/gosh2/myembro-archive/sample-svg-20261107 /tmp/myembro-satin-underlay/measure").get()).split(' '))
 }
+
+// exp/satin-alt offline OFF/ON measurement (args: <svg-dir> <out> <ids>); never part of check/CI.
+tasks.register<JavaExec>("satinAltMeasure") {
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.linker2k.myembro.engine.inkstitch.svg.SatinAltMeasure")
+    workingDir = rootProject.projectDir
+    maxHeapSize = "6g"
+    systemProperty("java.awt.headless", "true")
+    args((providers.gradleProperty("measureArgs").orElse("").get()).split(' '))
+}
+
+// exp/satin-alt basis: satin column overlap at forks in Ink/Stitch fonts (args: <fonts-src> <out.tsv> [glyphs]).
+tasks.register<JavaExec>("fontBranchMeasure") {
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.linker2k.myembro.engine.inkstitch.svg.FontBranchMeasure")
+    workingDir = rootProject.projectDir
+    maxHeapSize = "3g"
+    args((providers.gradleProperty("measureArgs").orElse("").get()).split(' '))
+}
