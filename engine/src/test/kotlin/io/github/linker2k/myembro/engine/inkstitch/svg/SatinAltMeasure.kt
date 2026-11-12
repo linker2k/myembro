@@ -116,7 +116,8 @@ object SatinAltMeasure {
             put("satin_parts", result.parts.count { it.method == StitchTypeRule.Type.SATIN })
             put("satin_area_mm2", "%.1f".format(satinArea).toDouble()); put("thread_area_mm2", "%.1f".format(thread.area).toDouble())
             put("short_lt_05mm", short); put("outside_mm2", "%.2f".format(outside).toDouble()); put("uncovered_mm2", "%.2f".format(uncovered).toDouble())
-            put("cell05_max", cells.values.maxOrNull() ?: 0)
+            // SewoutCheck definition (4 half-cell phases); the old single-grid value is kept as cell05_single for reference.
+            put("cell05_max", report.statistics.peakCellPenetrations); put("cell05_single", cells.values.maxOrNull() ?: 0)
             put("blockers", report.severityCounts[Severity.BLOCKER] ?: 0)
             put("blocking_codes", JsonArray(report.findings.filter { it.severity == Severity.BLOCKER }.map { JsonPrimitive(it.code.toString()) }.distinct()))
         }
@@ -282,6 +283,23 @@ object SatinAltMeasure {
     }
 
     @JvmStatic fun main(args: Array<String>) {
+        if (args[0] == "cellcheck") { // cellcheck <pes-dir> <out.json> <ids>: SewoutCheck cell peak of saved OFF/ON PES (no re-render)
+            val hoops = Json.parseToJsonElement(File("tools/samples/catalog.json").readText()).jsonObject.getValue("designs").jsonArray
+                .associate { it.jsonObject.getValue("id").jsonPrimitive.content to it.jsonObject.getValue("hoopMm").jsonArray.map { v -> v.jsonPrimitive.int } }
+            val rows = args[3].split(',').map { id ->
+                val hoop = mapOf(listOf(100, 100) to HoopSpec.H100, listOf(130, 180) to HoopSpec.H130x180)
+                    .getValue(hoops.getValue(if (id == "c29-dark58") "c29-mandala-lotus" else id))
+                buildJsonObject {
+                    put("id", id)
+                    for (m in NarrowSatin.Experiment.entries) {
+                        val r = SewoutCheck.checkPes(File(args[1], "$id-${m.name}.pes").readBytes(), options = SewoutOptions(hoop = hoop, origin = DesignOrigin.APP_GENERATED))
+                        put(m.name, buildJsonObject { put("cell05_max", r.statistics.peakCellPenetrations); put("blockers", r.severityCounts[Severity.BLOCKER] ?: 0) })
+                    }
+                }
+            }
+            File(args[2]).also { require(!it.exists()) { "refusing to overwrite $it" } }.writeText(JsonArray(rows).toString() + "\n")
+            return
+        }
         if (args[0] == "png") { // png <out> <id,...>: render saved OFF/ON PES (for runs made with SATIN_ALT_PNG=0)
             for (id in args[2].split(',')) for (m in NarrowSatin.Experiment.entries)
                 png(PesReader.read(File(args[1], "$id-${m.name}.pes").readBytes()), File(args[1], "$id-${m.name}.png"))

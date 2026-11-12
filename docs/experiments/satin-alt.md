@@ -525,13 +525,22 @@ Diagnosis of the 126-sample SIMPLE run (`diagnose` mode, logs in `diag-simple/`,
 | travel uncovered mm | 12983.98 | 11399.31 | 79 | **1** | 78 |
 | same-colour jumps (strict) | 2717 | 2897 (+180) | 47 | 47 | 0 |
 | mirror pairs same / pairs | 236 / 237 | **236 / 237** | 0 | 0 | 0 |
-| designs with a 0.5mm cell ≥ 16 | 13 | 11 | | | |
+| designs with a 0.5mm cell ≥ 16 (SewoutCheck, 4 phases; corrected 2026-11-13) | 21 | 20 | | 3 newly ≥ 16 | |
+| largest 0.5mm cell peak (SewoutCheck) | 23 | 23 | 11 | 11 | 0 |
 | blockers | 0 | 0 | 0 | | |
 
 Mirror back to OFF in every design (no design below OFF). Travel uncovered above OFF only in 72-eye-amulet (34.06 → 34.16mm,
 +0.10: the same 187 fill-travel segments, partly covered differently, so the "newly uncovered segment" guard does not
 trigger). Jumps: mean 21.56 → 22.99, largest increase +14 (c25-botanical-fern-flat 70 → 84). Guards cost satin 86856 →
 85331mm² (−1.8%) against the unguarded SIMPLE run. The SIMPLE "not a band" count is now correct (0; harness fix).
+
+**Cell correction 2026-11-13:** the harness `cell05_max` used one 0.5mm grid at phase 0, lower than the SewoutCheck
+definition (max over phases 0/0.25mm in x and y). Codex independent verification found the mismatch (jumps all matched).
+The harness now records `report.statistics.peakCellPenetrations` (old value kept as `cell05_single`); `cellcheck` mode
+re-read the saved PES only (no re-render) → `results-126-simple-v2-cell.json`, 0 differences from Codex's
+`satin-alt-126-simple-v2-verify.json` over 252 files. Cell peaks rise under SIMPLE in 11 designs (+1 to +5); newly ≥ 16:
+11-sword-shield 11→16, 83-frog 15→16, F08-eagle 15→17; all ≤ 30 (no P7 block). Cell rows in earlier tables (stages
+1–6) are single-grid values.
 
 **User decision 2026-11-13:** the SIMPLE v2 jump increase is accepted — +1.4 strict same-colour jumps per design
 (2717 → 2897 over 126 designs, mean 21.56 → 22.99). No SE400 sew-out files are made yet (separate decision pending).
