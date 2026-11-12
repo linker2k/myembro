@@ -496,6 +496,22 @@ OFF value 19 is unaffected (no variants). Top 5 by jump increase: c25 +17, c01 +
 increase: c15 0 → 2958, c07 54 → 2029, c30 231 → 2148, c02 284 → 1820, c29 0 → 1520mm². Sheet:
 `~/myembro-private/reports/satin-alt-simple-126.png`.
 
+Diagnosis of the 126-sample SIMPLE run (`diagnose` mode, logs in `diag-simple/`, measurement only):
+
+1. travel uncovered above OFF: **all of it is Ink/Stitch's own fill travel** (`travel` tag of the auto-fill port), none of
+   ours. 72-eye-amulet: the same 187 fill-travel segments, total 34.01 → 34.11mm (+0.10). F15-floral-sprig: 95.65 →
+   110.09mm; new uncovered fill-travel e.g. pink 2.24mm at (23.28,−6.50)→(25.51,−6.61) and a black run along
+   (28.1,−7.5)→(36.4,−17.5): a later same-colour piece that covered that travel as tatami is now satin.
+   Fix proposal (one line, not implemented): per piece, keep main's tatami when switching it to satin leaves earlier
+   same-colour fill travel uncovered (compare the travel-uncovered length with and without that piece).
+2. Mirror 236 → 215 (21 mismatched pairs in 11 designs): coverage gap only **11** (7 of them with the smallest gap
+   < 0.01mm² = one PES unit cell, e.g. c02 0.0000, astronaut 0.0002mm²); not offered to satin on one side **7** (main's
+   classification differs between mirror pieces, as the c29 0.989/1.013mm median width before); needle outside in some
+   variant **3** (F15 2.3–5.0mm, c30 0.16–0.23mm, c19 0.42mm).
+   Fix proposals (one line each, not implemented): (a) decide a mirror pair together — both satin only if both pass,
+   else both main's way; (b) mirror-invariant width sampling in `StitchTypeRule.medianWidth` (main rule, needs its own
+   decision).
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output

@@ -349,6 +349,48 @@ object SatinAltMeasure {
                     "%.1f".format(b.turnP90), "%.1f".format(b.turnWin5Max), "%.2f".format(b.ratioP90), "%.1f".format(b.normalP90), "%.2f".format(b.curveRatioP10.coerceAtMost(9999.0))).joinToString("\t") } + "\n")
             println("PIECES ${NarrowSatin.Stats.bands.size} min ($minX,$minY)"); return
         }
+        if (args[0] == "diagnose") { // diagnose <svg-dir> <out-prefix> <id>: uncovered travel segments OFF/ON + mirror mismatches with reasons
+            val c = loadCase(File(args[1]), args[3]); val out = File(args[2])
+            val text = StringBuilder()
+            for (mode in NarrowSatin.Experiment.entries) {
+                NarrowSatin.Stats.reset()
+                val r = VectorArt.render(c.art, c.width, name = args[3], hoop = c.hoop, narrowSatin = mode)
+                val groups = NarrowSatin.lastGroups
+                fun mm(x: io.github.linker2k.myembro.engine.inkstitch.stitch_plan.Stitch) = Coordinate(Units.pixelsToMm(x.x), Units.pixelsToMm(x.y))
+                val tree = org.locationtech.jts.index.strtree.STRtree()
+                data class Seg(val gi: Int, val si: Int, val line: LineString, val kind: String)
+                val travel = ArrayList<Seg>()
+                groups.forEachIndexed { gi, g -> g.stitches.zipWithNext().forEachIndexed { si, (x, y) -> if (!y.jump) {
+                    val l = factory.createLineString(arrayOf(mm(x), mm(y))); tree.insert(l.envelopeInternal, Seg(gi, si, l, ""))
+                    if ("travel" in y.tags) travel += Seg(gi, si, l, "fill-travel") else if ("myembro.travel" in y.tags) travel += Seg(gi, si, l, "our-travel") } }
+                    if (gi + 1 < groups.size) { val b = groups[gi + 1]; val p = g.stitches.lastOrNull(); val q = b.stitches.firstOrNull()
+                        if (p != null && q != null && !g.trimAfter && g.color == b.color) { val l = factory.createLineString(arrayOf(mm(p), mm(q)))
+                            val ours = g.stitches.any { "myembro.satin" in it.tags } || b.stitches.any { "myembro.satin" in it.tags }
+                            if (l.length in 0.1..3.0) travel += Seg(gi, Int.MAX_VALUE, l, if (ours) "move-touching-our-satin" else "move") } } }
+                val rows = travel.mapNotNull { t ->
+                    val env = org.locationtech.jts.geom.Envelope(t.line.envelopeInternal).apply { expandBy(SatinCoverage.allowedDistanceMm) }
+                    @Suppress("UNCHECKED_CAST") val later = (tree.query(env) as List<Seg>).filter { (it.gi > t.gi || (it.gi == t.gi && it.si > t.si)) && groups[it.gi].color == groups[t.gi].color }.map { it.line }
+                    val u = if (later.isEmpty()) t.line.length else diff(t.line, factory.createMultiLineString(later.toTypedArray()).buffer(SatinCoverage.allowedDistanceMm)).length
+                    if (u > 0.01) Triple(t, u, groups[t.gi].color?.let { Integer.toHexString(it.color) }) else null }
+                text.append("== ${mode.name} uncovered travel total %.2f mm in %d segments\n".format(rows.sumOf { it.second }, rows.size))
+                rows.groupBy { it.first.kind }.forEach { (k, v) -> text.append("   kind %s: %.2f mm, %d segments\n".format(k, v.sumOf { it.second }, v.size)) }
+                for ((t, u, col) in rows.sortedByDescending { it.second }.take(12)) text.append("   %s %.2fmm uncovered of %.2fmm at (%.2f,%.2f)->(%.2f,%.2f) group %d thread %s\n".format(
+                    t.kind, u, t.line.length, t.line.getCoordinateN(0).x, t.line.getCoordinateN(0).y, t.line.getCoordinateN(1).x, t.line.getCoordinateN(1).y, t.gi, col))
+                if (mode == NarrowSatin.Experiment.ON) {
+                    val shapes = r.parts.filter { it.paths.isNotEmpty() }.map { it to PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }.filter { (_, g) -> !g.isEmpty && g.area > 0 }
+                        .map { (part, g) -> Triple(part, g.centroid.coordinate, g.area) }
+                    text.append("== mirror mismatches (ON)\n")
+                    for ((part, cc, area) in shapes) if (cc.x > 0.5) {
+                        val twin = shapes.filter { (_, d, a2) -> hypot(d.x + cc.x, d.y - cc.y) < 0.5 && kotlin.math.abs(a2 - area) < 0.05 * area }.minByOrNull { (_, d, _) -> hypot(d.x + cc.x, d.y - cc.y) } ?: continue
+                        if (twin.first.method == part.method) continue
+                        fun why(p: Coordinate) = NarrowSatin.Stats.pieceLog.map { it.split("\t") }.filter { hypot(it[0].toDouble() - p.x, it[1].toDouble() - p.y) < 0.6 }
+                            .joinToString(" | ") { "${it[3]}: ${it.getOrElse(4) { "" }}" }.ifEmpty { "not offered to satin (main rule / not satin-preferred)" }
+                        text.append("   right (%.1f,%.1f) a=%.1f %s  <->  left (%.1f,%.1f) %s\n     right: %s\n     left:  %s\n".format(cc.x, cc.y, area, part.method, twin.second.x, twin.second.y, twin.first.method, why(cc), why(twin.second)))
+                    }
+                }
+            }
+            out.writeText(text.toString()); print(text); return
+        }
         if (args[0] == "simplelog") { // simplelog <svg-dir> <out.tsv> <id>: SIMPLE one-stroke reasons per satin-preferred piece
             val c = loadCase(File(args[1]), args[3]); NarrowSatin.Stats.reset()
             VectorArt.render(c.art, c.width, name = args[3], hoop = c.hoop, narrowSatin = NarrowSatin.Experiment.ON)

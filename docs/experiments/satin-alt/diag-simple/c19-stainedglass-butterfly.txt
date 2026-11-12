@@ -1,0 +1,40 @@
+== OFF uncovered travel total 426.11 mm in 2133 segments
+   kind fill-travel: 416.37 mm, 2126 segments
+   kind move: 9.74 mm, 7 segments
+   move 2.66mm uncovered of 2.94mm at (4.21,7.63)->(6.57,5.89) group 131 thread ffed171f
+   move 2.62mm uncovered of 2.89mm at (-52.51,-33.34)->(-52.30,-36.22) group 67 thread fffeba35
+   fill-travel 2.36mm uncovered of 2.36mm at (-28.44,-5.75)->(-26.09,-5.92) group 121 thread ffed171f
+   fill-travel 2.21mm uncovered of 2.48mm at (-28.15,-6.75)->(-30.63,-6.89) group 1 thread ff000000
+   fill-travel 2.21mm uncovered of 2.48mm at (-35.59,-6.94)->(-38.07,-6.94) group 1 thread ff000000
+   fill-travel 2.21mm uncovered of 2.48mm at (-30.63,-6.89)->(-33.11,-6.93) group 1 thread ff000000
+   fill-travel 2.21mm uncovered of 2.48mm at (-33.11,-6.93)->(-35.59,-6.94) group 1 thread ff000000
+   fill-travel 2.21mm uncovered of 2.48mm at (-38.07,-6.94)->(-40.55,-7.00) group 1 thread ff000000
+   fill-travel 1.99mm uncovered of 2.26mm at (-13.30,-35.37)->(-15.09,-36.75) group 1 thread ff000000
+   fill-travel 1.99mm uncovered of 2.29mm at (-11.99,-33.50)->(-13.30,-35.37) group 1 thread ff000000
+   fill-travel 1.96mm uncovered of 2.23mm at (10.89,1.50)->(13.11,1.75) group 1 thread ff000000
+   fill-travel 1.93mm uncovered of 2.20mm at (-20.59,1.60)->(-22.76,1.90) group 1 thread ff000000
+== ON uncovered travel total 382.85 mm in 1842 segments
+   kind fill-travel: 377.24 mm, 1838 segments
+   kind move: 5.61 mm, 4 segments
+   move 2.62mm uncovered of 2.89mm at (-52.51,-33.34)->(-52.30,-36.22) group 72 thread fffeba35
+   fill-travel 2.21mm uncovered of 2.48mm at (-28.15,-6.75)->(-30.63,-6.89) group 1 thread ff000000
+   fill-travel 2.21mm uncovered of 2.48mm at (-35.59,-6.94)->(-38.07,-6.94) group 1 thread ff000000
+   fill-travel 2.21mm uncovered of 2.48mm at (-30.63,-6.89)->(-33.11,-6.93) group 1 thread ff000000
+   fill-travel 2.21mm uncovered of 2.48mm at (-33.11,-6.93)->(-35.59,-6.94) group 1 thread ff000000
+   fill-travel 2.21mm uncovered of 2.48mm at (-38.07,-6.94)->(-40.55,-7.00) group 1 thread ff000000
+   fill-travel 1.99mm uncovered of 2.26mm at (-13.30,-35.37)->(-15.09,-36.75) group 1 thread ff000000
+   fill-travel 1.99mm uncovered of 2.29mm at (-11.99,-33.50)->(-13.30,-35.37) group 1 thread ff000000
+   fill-travel 1.96mm uncovered of 2.23mm at (10.89,1.50)->(13.11,1.75) group 1 thread ff000000
+   fill-travel 1.93mm uncovered of 2.20mm at (-20.59,1.60)->(-22.76,1.90) group 1 thread ff000000
+   fill-travel 1.93mm uncovered of 2.20mm at (-16.24,1.00)->(-18.41,1.30) group 1 thread ff000000
+   fill-travel 1.93mm uncovered of 2.20mm at (-18.41,1.30)->(-20.59,1.60) group 1 thread ff000000
+== mirror mismatches (ON)
+   right (32.1,31.6) a=57.8 SATIN  <->  left (-32.3,31.6) TATAMI
+     right: accepted: coverage gap 0.0424mm2
+     left:  rejected: coverage gap 0.0004mm2; coverage gap 0.0026mm2; coverage gap 0.0006mm2; coverage gap 0.0276mm2; coverage gap 0.0140mm2; coverage gap 0.0007mm2
+   right (50.3,-19.9) a=26.1 SATIN  <->  left (-50.4,-19.8) TATAMI
+     right: accepted: 
+     left:  rejected: outside 0.424mm; coverage gap 0.0016mm2; coverage gap 0.0088mm2; coverage gap 0.1219mm2
+   right (33.4,-16.1) a=33.4 SATIN  <->  left (-33.5,-16.0) TATAMI
+     right: accepted: coverage gap 0.0209mm2
+     left:  rejected: coverage gap 0.0014mm2; coverage gap 0.0019mm2; coverage gap 0.0194mm2; coverage gap 0.0154mm2; coverage gap 0.0011mm2

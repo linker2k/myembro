@@ -541,11 +541,20 @@ object NarrowSatin {
     /** Measurement: the finished group list of the last render (px), set by VectorArt. */
     @Volatile var lastGroups: List<StitchGroup> = emptyList()
 
+    private val reasons = ArrayList<String>()
     private fun satin(regionMm: Polygon, thread: EmbThread): List<StitchGroup>? {
+        reasons.clear()
+        val made = satinInner(regionMm, thread)
+        val c = regionMm.centroid
+        Stats.pieceLog.add("%.2f\t%.2f\t%.2f\t%s\t%s".format(c.x, c.y, regionMm.area, if (made != null) "accepted" else "rejected", reasons.distinct().joinToString("; ")))
+        return made
+    }
+
+    private fun satinInner(regionMm: Polygon, thread: EmbThread): List<StitchGroup>? {
         if (simpleMode) {
             val (chain, why) = simpleChain(regionMm, centerlines(regionMm))
             Stats.simpleLog.add("%.1f\t%.1f\t%.1f\t%s".format(regionMm.centroid.x, regionMm.centroid.y, regionMm.area, why))
-            if (chain == null) { dbg { "simple: $why" }; return null }
+            if (chain == null) { dbg { "simple: $why" }; reasons += "one-stroke: $why"; return null }
             // Qualification is topology (one stroke); construction stays as before: a stroke bent at a corner (raw lines
             // joined across the corner gap) is still sewn as one column per raw line (fork split), which covers the corner.
             simpleLine = if (why.startsWith("raw 1 ")) chain else null
@@ -568,7 +577,8 @@ object NarrowSatin {
                 Stats.bands += Stats.Band(c.x, c.y, regionMm.area, worst.maxOfOrNull { it.normalP90 } ?: 0.0, worst.maxOfOrNull { it.ratioP90 } ?: 0.0,
                     worst.maxOfOrNull { it.turnP90 } ?: 0.0, bandFilter && !band, "on", joints.maxOrNull() ?: 0.0, joints.size, worst.maxOfOrNull { it.turnWin5Max } ?: 0.0,
                     worst.maxOfOrNull { it.widthMax } ?: 0.0, worst.maxOfOrNull { it.widthP90 } ?: 0.0, worst.minOfOrNull { it.curveRatioP10 } ?: Double.POSITIVE_INFINITY)
-                if (bandFilter && !band) { dbg { "not a band: $worst" }; continue }
+                if (bandFilter && !band) { dbg { "not a band: $worst" }
+                    reasons += "band: turn %.1f ratio %.2f normal %.1f win5 %.1f".format(worst.maxOf { it.turnP90 }, worst.maxOf { it.ratioP90 }, worst.maxOf { it.normalP90 }, worst.maxOf { it.turnWin5Max }); continue }
                 dbg { "variant phase=$phase reversed=$reversed" }; Stats.record(lastSections); if (usedJump) Stats.jumpKeptPieces++
                 return made.map { g -> g.copy(stitches = g.stitches.map { st -> st.copy(tags = st.tags + "myembro.satin") }) }
             }
@@ -603,6 +613,7 @@ object NarrowSatin {
         val gap = if (out > 0.0) Double.NaN else SatinCoverage.uncoveredAreaMm2(regionMm, groups)
         dbg { "outside=%.2fmm uncovered=%.3fmm2 area=%.1f".format(out, gap, regionMm.area) }
         lastGap = gap
+        if (out > 0.0) reasons += "outside %.3fmm".format(out) else if (gap > gapTol) reasons += "coverage gap %.4fmm2".format(gap)
         if (out > 0.0 || gap > gapTol) return null
         dbg { "ACCEPTED" }
         return groups
@@ -758,6 +769,8 @@ object NarrowSatin {
         @Volatile var splitUndone = 0
         @Volatile var splitWithJumps = 0
         @Volatile var columnsAccepted = 0
+        /** Per piece in satin(): centroid x, y, area and the reasons of every failed attempt (measurement only). */
+        val pieceLog = java.util.Collections.synchronizedList(mutableListOf<String>())
         /** SIMPLE one-stroke test per piece: centroid x, y, area, reason. */
         val simpleLog = java.util.Collections.synchronizedList(mutableListOf<String>())
         /** Per-column log lines (piece area, column, stripe, reason, value, limit); measurement only. */
@@ -769,7 +782,7 @@ object NarrowSatin {
         /** SATIN_ALT_BANDLOG=1: also record main's RegionSatin (constant width) attempts, source "off"; measurement only. */
         val logOff: Boolean = System.getenv("SATIN_ALT_BANDLOG") == "1"
         val bands = java.util.Collections.synchronizedList(mutableListOf<Band>())
-        fun reset() { angles.clear(); bands.clear(); simpleLog.clear(); mixedPieces = 0; jumpRuleTatami = 0; jumpKeptPieces = 0; splitUndone = 0; splitWithJumps = 0 }
+        fun reset() { angles.clear(); bands.clear(); simpleLog.clear(); pieceLog.clear(); mixedPieces = 0; jumpRuleTatami = 0; jumpKeptPieces = 0; splitUndone = 0; splitWithJumps = 0 }
         fun record(sections: List<StrokeToSatin.Section>) {
             if (sections.size < 2) return
             val rows = sections.map { s ->
