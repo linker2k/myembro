@@ -382,6 +382,25 @@ became fan/radial satin that the band test did not reject, with a visible white 
 are still tatami in that crop. Not adopted. Open: why those white pieces pass the band test (per-column p90 hides a fan
 that covers part of a column — the same suspicion as the F-sheet yellow band).
 
+Follow-up (measurement only, defaults unchanged):
+
+1. Gap tolerance = one PES unit cell (P2: integer 0.1mm units → 0.1 × 0.1 = 0.01mm²; `SATIN_ALT_GAPTOL=0.01`, stripe
+   columns): network accepted 11 → 18 (design 16 → 28), but **design gap 75.37 → 96.48mm²** (+21mm²), blockers 0,
+   0.5mm cell max 20. Per-column gaps are tiny, yet the design loses coverage elsewhere (the tatami remainder around
+   more satin columns): not a fix. Log `tiger-columns-stripe-gaptol.tsv`.
+2. Local fan metric: `SatinBand.turnWin5Max` = max over a column of the mean turn across 5 consecutive rows (~2mm at
+   0.4mm spacing). Font columns ≥ 20 rows (`font-band.tsv`, n = 38212): p50 14.6, p90 32.9, p95 42.2, **p99 92.6°/mm**.
+   With that limit (`SATIN_ALT_BANDWIN=92.6`) nothing changes: tiger stripe run still 16 accepted (same log), F-sheet
+   satin parts 57 → 57 (1508.2mm²), c29 16 → 16 (758.1mm², mirror 8/8). Accepted tiger columns reach at most
+   74.9°/mm; the white-chest and yellow fans are below the font p99, so a font-p99 window limit does not separate them.
+   Which accepted column is the white-chest fan is not identified yet (preview ↔ render coordinates not built).
+3. Needle-down length beyond the block (footprint + 0.27mm), tiger stripe run: 4.85mm in 30 segments, the largest
+   0.37mm beyond (e.g. (14.5,29.8)→(11.8,29.9), 2.70mm long) — the same total as ON+band without stripes (4.85) and below
+   OFF (5.31). The white line in the stripe crop is therefore not an outside line by this metric; it is most likely
+   in-block running travel (`NarrowSatin.travelOrNull` / `centerlineRoute`) over already-sewn satin
+   (**unverified, 미확인**: position not matched to the preview).
+Crop: `~/myembro-private/reports/satin-alt-tiger-stripe2.png` (OFF / stripe / stripe + gap tolerance).
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output

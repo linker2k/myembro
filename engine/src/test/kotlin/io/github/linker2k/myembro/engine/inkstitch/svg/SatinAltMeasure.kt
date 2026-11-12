@@ -292,6 +292,11 @@ object SatinAltMeasure {
             println("COLS accepted ${NarrowSatin.Stats.columnsAccepted} logged ${NarrowSatin.Stats.colLog.size} satin_parts $satinIds blockers ${checked.getOrNull()?.report?.severityCounts?.get(Severity.BLOCKER) ?: ("write rejected: " + checked.exceptionOrNull()?.message)}")
             val footprint = UnaryUnionOp.union(r.parts.filter { it.paths.isNotEmpty() }.map { PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry })
                 .let { g -> UnaryUnionOp.union((0 until g.numGeometries).map(g::getGeometryN).filter { it is org.locationtech.jts.geom.Polygonal }) ?: factory.createPolygon() }
+            // Needle-down segments beyond the block (source footprint from the art + SatinCoverage 0.27mm), largest first.
+            val block = VectorArt.footprintMm(c.art, c.width).buffer(SatinCoverage.allowedDistanceMm)
+            val outs = lines.mapNotNull { l -> val d = diff(l, block); if (d.length > 0.01) Triple(d.length, l.getCoordinateN(0), l.getCoordinateN(1)) else null }.sortedByDescending { it.first }
+            println("COLS travel_outside_mm %.2f segments %d".format(outs.sumOf { it.first }, outs.size))
+            for ((len, a, b) in outs.take(8)) println("COLS   outside %.2fmm segment (%.2f,%.2f)->(%.2f,%.2f) length %.2fmm".format(len, a.x, a.y, b.x, b.y, a.distance(b)))
             val cells = HashMap<Long, Int>()
             for (st in r.pattern.stitches) if (st.command == Command.STITCH) cells.merge(Math.floorDiv(st.x, 5).toLong() shl 32 or (Math.floorDiv(st.y, 5).toLong() and 0xffffffffL), 1, Int::plus)
             val satinArea = r.parts.filter { it.method == StitchTypeRule.Type.SATIN }.sumOf { it.areaMm2 }

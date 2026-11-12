@@ -23,7 +23,8 @@ import kotlin.math.hypot
 object SatinBand {
     data class Summary(val rows: Int, val normalP90: Double, val ratioP90: Double, val turnP90: Double,
         /** p90 of |Δ row length| ÷ distance between neighbouring rows' middles (width change rate, mm/mm). */ val widthRateP90: Double = 0.0,
-        /** Row length at the column's two ends (first and last row), mm. */ val endWidths: Pair<Double, Double> = 0.0 to 0.0)
+        /** Row length at the column's two ends (first and last row), mm. */ val endWidths: Pair<Double, Double> = 0.0 to 0.0,
+        /** Max over the column of the mean turn (°/mm) across 5 consecutive rows (~2mm at 0.4mm spacing): a local fan. */ val turnWin5Max: Double = 0.0)
     private val f = GeometryFactory()
 
     private fun line(p: List<Point>): LineString = f.createLineString(p.map { Coordinate(Units.pixelsToMm(it.x), Units.pixelsToMm(it.y)) }.toTypedArray())
@@ -43,7 +44,7 @@ object SatinBand {
         val l = line(left); val r = line(right)
         val normals = ArrayList<Double>(); val ratios = ArrayList<Double>(); val turns = ArrayList<Double>()
         var prevDir: Double? = null; var prevMid: Coordinate? = null; var prevLen: Double? = null
-        val rates = ArrayList<Double>(); val lens = ArrayList<Double>()
+        val rates = ArrayList<Double>(); val lens = ArrayList<Double>(); val angSteps = ArrayList<Double>(); val distSteps = ArrayList<Double>()
         for ((a, b) in pairs) {
             val ca = Coordinate(Units.pixelsToMm(a.x), Units.pixelsToMm(a.y)); val cb = Coordinate(Units.pixelsToMm(b.x), Units.pixelsToMm(b.y))
             val len = ca.distance(cb); if (len < 0.05) continue
@@ -52,11 +53,13 @@ object SatinBand {
             val mid = Coordinate((ca.x + cb.x) / 2, (ca.y + cb.y) / 2); val pm = f.createPoint(mid)
             val width = 2 * minOf(l.distance(pm), r.distance(pm))
             if (width > 0.05) ratios += len / width
-            if (prevDir != null && prevMid != null) { val d = prevMid.distance(mid); if (d > 0.05) { turns += undirected(dir, prevDir) / d; rates += abs(len - prevLen!!) / d } }
+            if (prevDir != null && prevMid != null) { val d = prevMid.distance(mid); if (d > 0.05) { turns += undirected(dir, prevDir) / d; rates += abs(len - prevLen!!) / d; angSteps += undirected(dir, prevDir); distSteps += d } }
             prevDir = dir; prevMid = mid; prevLen = len; lens += len
         }
         if (normals.isEmpty()) return null
-        return Summary(normals.size, p90(normals), p90(ratios), p90(turns), p90(rates), lens.first() to lens.last())
+        var win = 0.0
+        for (i in 0..angSteps.size - 4) { val a = (i until i + 4).sumOf { angSteps[it] }; val d = (i until i + 4).sumOf { distSteps[it] }; if (d > 0) win = maxOf(win, a / d) }
+        return Summary(normals.size, p90(normals), p90(ratios), p90(turns), p90(rates), lens.first() to lens.last(), win)
     }
 
     /**

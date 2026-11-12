@@ -1,0 +1,117 @@
+piece_area	column	stripe	reason	value	limit
+1244	-1	-	stripes-found	53 of 79 chains	
+1244	2	true	classify=RUNNING	max 1.56 median 0.94 centerline 7.72	max<=6.0 median>=1.0 centerline>=2*max
+1244	3	true	classify=TATAMI	max 2.81 median 2.66 centerline 4.11	max<=6.0 median>=1.0 centerline>=2*max
+1244	4	true	classify=TATAMI	max 1.58 median 1.57 centerline 1.51	max<=6.0 median>=1.0 centerline>=2*max
+1244	5	true	classify=RUNNING	max 0.55 median 0.19 centerline 4.80	max<=6.0 median>=1.0 centerline>=2*max
+1244	6	true	classify=RUNNING	max 0.45 median 0.26 centerline 2.61	max<=6.0 median>=1.0 centerline>=2*max
+1244	7	true	classify=RUNNING	max 0.73 median 0.47 centerline 20.64	max<=6.0 median>=1.0 centerline>=2*max
+1244	8	true	classify=RUNNING	max 0.50 median 0.22 centerline 4.21	max<=6.0 median>=1.0 centerline>=2*max
+1244	9	true	ACCEPTED	gap 0.0002 outside-seam 0.0002 win5 54.4 at -50.5,-16.3	
+1244	10	true	classify=RUNNING	max 0.81 median 0.51 centerline 3.66	max<=6.0 median>=1.0 centerline>=2*max
+1244	13	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 74.9 at -28.2,-9.8	
+1244	16	true	ACCEPTED	gap 0.0015 outside-seam 0.0000 win5 46.6 at -51.3,-5.2	
+1244	17	true	classify=RUNNING	max 0.87 median 0.54 centerline 8.18	max<=6.0 median>=1.0 centerline>=2*max
+1244	18	true	classify=RUNNING	max 0.82 median 0.79 centerline 2.18	max<=6.0 median>=1.0 centerline>=2*max
+1244	19	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 49.7 at -53.6,0.0	
+1244	20	true	ACCEPTED	gap 0.0085 outside-seam 0.0068 win5 53.1 at -0.6,20.0	
+1244	21	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 36.7 at -30.6,4.7	
+1244	22	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 48.0 at -43.0,1.5	
+1244	23	true	ACCEPTED	gap 0.0008 outside-seam 0.0000 win5 43.6 at -55.5,7.7	
+1244	24	true	coverage	gap 0.0428mm2 (outside seam zone 0.0000)	0
+1244	25	true	ACCEPTED	gap 0.0010 outside-seam 0.0000 win5 25.8 at -17.9,5.5	
+1244	26	true	coverage	gap 0.0637mm2 (outside seam zone 0.0000)	0
+1244	27	true	coverage	gap 0.1098mm2 (outside seam zone 0.0000)	0
+1244	28	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 47.1 at -55.2,16.2	
+1244	29	true	coverage	gap 0.0485mm2 (outside seam zone 0.0000)	0
+1244	30	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 56.6 at -1.3,14.1	
+1244	32	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 60.7 at 29.7,18.5	
+1244	33	true	classify=TATAMI	max 2.10 median 2.09 centerline 3.86	max<=6.0 median>=1.0 centerline>=2*max
+1244	34	true	band	turn 65.0 ratio 1.40 normal 29.1 win5 87.9	turn<=41.85 ratio<=7.39 normal<=62.16
+1244	35	true	coverage	gap 3.9214mm2 (outside seam zone 3.9214)	0
+1244	41	true	coverage	gap 0.0449mm2 (outside seam zone 0.0000)	0
+1244	42	true	outside	1.437mm	0
+1244	45	true	coverage	gap 0.0995mm2 (outside seam zone 0.0000)	0
+1244	48	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 40.0 at -6.8,44.3	
+1244	49	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 43.7 at -29.1,36.7	
+1244	50	true	ACCEPTED	gap 0.0002 outside-seam 0.0002 win5 44.3 at 9.9,37.9	
+1244	52	true	classify=RUNNING	max 0.55 median 0.55 centerline 0.73	max<=6.0 median>=1.0 centerline>=2*max
+1244	53	true	coverage	gap 0.1280mm2 (outside seam zone 0.0000)	0
+1244	55	true	coverage	gap 0.1694mm2 (outside seam zone 0.0000)	0
+1244	56	true	ACCEPTED	gap 0.0042 outside-seam 0.0042 win5 56.8 at 14.0,45.2	
+1244	57	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 23.2 at -45.6,43.5	
+1244	59	true	band	turn 50.2 ratio 1.08 normal 23.3 win5 75.1	turn<=41.85 ratio<=7.39 normal<=62.16
+1244	61	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 54.8 at -11.7,48.0	
+1244	62	true	band	turn 124.1 ratio 1.69 normal 49.0 win5 14.8	turn<=41.85 ratio<=7.39 normal<=62.16
+1244	63	true	classify=RUNNING	max 1.24 median 0.46 centerline 20.04	max<=6.0 median>=1.0 centerline>=2*max
+1244	65	true	classify=RUNNING	max 1.35 median 0.45 centerline 24.29	max<=6.0 median>=1.0 centerline>=2*max
+1244	66	true	classify=RUNNING	max 1.01 median 0.86 centerline 3.77	max<=6.0 median>=1.0 centerline>=2*max
+1244	69	true	classify=RUNNING	max 0.62 median 0.55 centerline 5.60	max<=6.0 median>=1.0 centerline>=2*max
+1244	70	true	classify=RUNNING	max 0.74 median 0.42 centerline 8.33	max<=6.0 median>=1.0 centerline>=2*max
+1244	71	true	classify=RUNNING	max 0.72 median 0.47 centerline 5.37	max<=6.0 median>=1.0 centerline>=2*max
+1244	72	true	classify=RUNNING	max 0.87 median 0.43 centerline 9.46	max<=6.0 median>=1.0 centerline>=2*max
+1244	75	true	classify=RUNNING	max 0.72 median 0.50 centerline 2.43	max<=6.0 median>=1.0 centerline>=2*max
+1244	76	true	classify=RUNNING	max 0.64 median 0.37 centerline 6.00	max<=6.0 median>=1.0 centerline>=2*max
+1244	78	true	classify=RUNNING	max 0.71 median 0.36 centerline 5.21	max<=6.0 median>=1.0 centerline>=2*max
+276	-1	-	stripes-found	13 of 17 chains	
+276	1	true	ACCEPTED	gap 0.0001 outside-seam 0.0000 win5 58.5 at 22.1,-42.6	
+276	2	true	classify=TATAMI	max 2.00 median 1.95 centerline 2.00	max<=6.0 median>=1.0 centerline>=2*max
+276	3	true	classify=TATAMI	max 2.72 median 2.64 centerline 5.38	max<=6.0 median>=1.0 centerline>=2*max
+276	4	true	classify=TATAMI	max 2.45 median 2.36 centerline 2.38	max<=6.0 median>=1.0 centerline>=2*max
+276	5	true	ACCEPTED	gap 0.0004 outside-seam 0.0004 win5 33.6 at 19.4,-40.7	
+276	8	true	classify=TATAMI	max 2.32 median 2.31 centerline 3.34	max<=6.0 median>=1.0 centerline>=2*max
+276	9	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 55.4 at 16.9,-33.2	
+276	10	true	classify=TATAMI	max 1.07 median 1.04 centerline 1.17	max<=6.0 median>=1.0 centerline>=2*max
+276	11	true	classify=TATAMI	max 2.10 median 2.02 centerline 2.02	max<=6.0 median>=1.0 centerline>=2*max
+276	12	true	classify=TATAMI	max 2.10 median 2.09 centerline 3.22	max<=6.0 median>=1.0 centerline>=2*max
+276	13	true	classify=RUNNING	max 1.09 median 0.42 centerline 19.73	max<=6.0 median>=1.0 centerline>=2*max
+276	15	true	ACCEPTED	gap 0.0001 outside-seam 0.0001 win5 22.2 at 36.3,-27.1	
+276	16	true	classify=RUNNING	max 0.44 median 0.44 centerline 1.07	max<=6.0 median>=1.0 centerline>=2*max
+369	-1	-	whole-columns-failed	TopologyException: found non-noded intersection between LINESTRING ( -37.74613587995147 16.52067790796665, -37.74929731	
+369	-1	-	whole-columns-failed	TopologyException: found non-noded intersection between LINESTRING ( -37.74613587995147 16.52067790796665, -37.74929731	
+369	-1	-	whole-columns-failed	TopologyException: found non-noded intersection between LINESTRING ( -37.74613587995147 16.52067790796665, -37.74929731	
+369	-1	-	whole-columns-failed	TopologyException: found non-noded intersection between LINESTRING ( -37.74613587995147 16.52067790796665, -37.74929731	
+369	-1	-	whole-columns-failed	TopologyException: found non-noded intersection between LINESTRING ( -37.74613587995147 16.52067790796665, -37.74929731	
+369	-1	-	whole-columns-failed	TopologyException: found non-noded intersection between LINESTRING ( -37.74613587995147 16.52067790796665, -37.74929731	
+369	-1	-	stripes-found	10 of 16 chains	
+369	0	true	ACCEPTED	gap 0.0036 outside-seam 0.0036 win5 36.9 at -47.1,8.0	
+369	1	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 32.9 at -44.7,2.8	
+369	3	true	classify=TATAMI	max 2.71 median 2.69 centerline 3.10	max<=6.0 median>=1.0 centerline>=2*max
+369	4	true	classify=TATAMI	max 4.19 median 3.94 centerline 4.77	max<=6.0 median>=1.0 centerline>=2*max
+369	6	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 31.1 at -35.2,21.9	
+369	7	true	classify=TATAMI	max 3.87 median 3.77 centerline 3.80	max<=6.0 median>=1.0 centerline>=2*max
+369	8	true	coverage	gap 4.6979mm2 (outside seam zone 3.6241)	0
+369	9	true	classify=TATAMI	max 4.31 median 4.20 centerline 5.82	max<=6.0 median>=1.0 centerline>=2*max
+369	10	true	classify=TATAMI	max 2.37 median 2.31 centerline 2.35	max<=6.0 median>=1.0 centerline>=2*max
+369	14	true	classify=TATAMI	max 3.22 median 3.20 centerline 2.61	max<=6.0 median>=1.0 centerline>=2*max
+2	-1	-	centerlines<2	1	
+11	-1	-	stripes-found	1 of 3 chains	
+11	2	true	classify=TATAMI	max 2.21 median 2.20 centerline 2.50	max<=6.0 median>=1.0 centerline>=2*max
+59	-1	-	stripes-found	2 of 3 chains	
+59	1	true	classify=TATAMI	max 4.30 median 4.27 centerline 3.54	max<=6.0 median>=1.0 centerline>=2*max
+59	2	true	classify=TATAMI	max 3.73 median 3.70 centerline 3.64	max<=6.0 median>=1.0 centerline>=2*max
+85	-1	-	stripes-found	2 of 3 chains	
+85	1	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 35.3 at -37.8,54.6	
+85	2	true	classify=TATAMI	max 3.49 median 3.46 centerline 3.80	max<=6.0 median>=1.0 centerline>=2*max
+210	-1	-	stripes-found	7 of 10 chains	
+210	3	true	ACCEPTED	gap 0.0081 outside-seam 0.0081 win5 61.4 at -17.3,33.1	
+210	4	true	coverage	gap 0.0213mm2 (outside seam zone 0.0200)	0
+210	5	true	ACCEPTED	gap 0.0000 outside-seam 0.0000 win5 19.6 at -14.7,41.1	
+210	6	true	classify=TATAMI	max 2.26 median 2.24 centerline 2.00	max<=6.0 median>=1.0 centerline>=2*max
+210	7	true	classify=TATAMI	max 2.48 median 2.46 centerline 2.10	max<=6.0 median>=1.0 centerline>=2*max
+210	8	true	classify=TATAMI	max 2.41 median 2.39 centerline 2.08	max<=6.0 median>=1.0 centerline>=2*max
+210	9	true	classify=TATAMI	max 2.38 median 2.36 centerline 2.67	max<=6.0 median>=1.0 centerline>=2*max
+188	-1	-	stripes-found	8 of 13 chains	
+188	1	true	classify=TATAMI	max 1.62 median 1.55 centerline 2.26	max<=6.0 median>=1.0 centerline>=2*max
+188	4	true	classify=RUNNING	max 0.98 median 0.82 centerline 3.53	max<=6.0 median>=1.0 centerline>=2*max
+188	5	true	coverage	gap 0.0229mm2 (outside seam zone 0.0229)	0
+188	6	true	classify=TATAMI	max 3.87 median 3.84 centerline 3.43	max<=6.0 median>=1.0 centerline>=2*max
+188	7	true	classify=TATAMI	max 3.78 median 3.70 centerline 5.52	max<=6.0 median>=1.0 centerline>=2*max
+188	8	true	classify=TATAMI	max 2.90 median 2.81 centerline 3.18	max<=6.0 median>=1.0 centerline>=2*max
+188	9	true	classify=TATAMI	max 4.59 median 4.54 centerline 6.51	max<=6.0 median>=1.0 centerline>=2*max
+188	12	true	classify=TATAMI	max 3.83 median 3.81 centerline 3.84	max<=6.0 median>=1.0 centerline>=2*max
+12	-1	-	stripes-found	2 of 2 chains	
+12	0	true	classify=TATAMI	max 1.18 median 1.17 centerline 1.80	max<=6.0 median>=1.0 centerline>=2*max
+12	1	true	outside	0.275mm	0
+35	-1	-	stripes-found	1 of 3 chains	
+35	2	true	classify=TATAMI	max 3.19 median 3.06 centerline 2.83	max<=6.0 median>=1.0 centerline>=2*max

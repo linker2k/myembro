@@ -425,8 +425,8 @@ object NarrowSatin {
                 .getOrNull()?.takeIf { it.isNotEmpty() } ?: run { log(k, "fill_to_satin-failed", "rungs ${rungs.size}"); null } ?: continue
             val sections = made.map { x -> StrokeToSatin.Section(x.left, x.right, x.rungs.map { it.first() to it.last() }) }
             val worst = sections.mapNotNull { x -> SatinBand.summary(x.left, x.right, x.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) }
-            if (bandFilter && worst.any { it.normalP90 > BAND_NORMAL_P90 || it.ratioP90 > BAND_RATIO_P90 || it.turnP90 > BAND_TURN_P90 }) {
-                log(k, "band", "turn %.1f ratio %.2f normal %.1f".format(worst.maxOf { it.turnP90 }, worst.maxOf { it.ratioP90 }, worst.maxOf { it.normalP90 }),
+            if (bandFilter && worst.any { it.normalP90 > BAND_NORMAL_P90 || it.ratioP90 > BAND_RATIO_P90 || it.turnP90 > BAND_TURN_P90 || it.turnWin5Max > bandWinLimit }) {
+                log(k, "band", "turn %.1f ratio %.2f normal %.1f win5 %.1f".format(worst.maxOf { it.turnP90 }, worst.maxOf { it.ratioP90 }, worst.maxOf { it.normalP90 }, worst.maxOf { it.turnWin5Max }),
                     "turn<=$BAND_TURN_P90 ratio<=$BAND_RATIO_P90 normal<=$BAND_NORMAL_P90"); continue }
             val routed = runCatching { AutoSatin.route(sections, thread, SatinUnderlayPolicy.withDefault(SatinParameters(), StitchTypeRule.medianWidth(poly))) }
                 .getOrNull()?.takeIf { it.discardedSatins == 0 && it.groups.isNotEmpty() } ?: run { log(k, "auto_satin-failed"); null } ?: continue
@@ -437,8 +437,9 @@ object NarrowSatin {
             val gap = SatinCoverage.uncoveredAreaMm2(poly, joined)
             val seamZone = runCatching { poly.intersection(UnaryUnionOpHelper.union(cols.filterIndexed { j, _ -> j != k }).buffer(FORK_OVERLAP_MM)) }.getOrNull()
             val gapOff = if (seamZone == null || seamZone.isEmpty) gap else SatinCoverage.uncoveredAreaMm2(poly.difference(seamZone), joined)
-            if (gap > 0.0 && !(colSeam && gapOff <= 0.0)) { log(k, "coverage", "gap %.4fmm2 (outside seam zone %.4f)".format(gap, gapOff), "0"); Stats.columnsRejected++; continue }
-            log(k, "ACCEPTED", "gap %.4f outside-seam %.4f".format(gap, gapOff))
+            if (gap > gapTol && !(colSeam && gapOff <= 0.0)) { log(k, "coverage", "gap %.4fmm2 (outside seam zone %.4f)".format(gap, gapOff), "0"); Stats.columnsRejected++; continue }
+            val cen = poly.centroid
+            log(k, "ACCEPTED", "gap %.4f outside-seam %.4f win5 %.1f at %.1f,%.1f".format(gap, gapOff, worst.maxOfOrNull { it.turnWin5Max } ?: 0.0, cen.x, cen.y))
             out += Satin(poly, joined); Stats.columnsAccepted++
         }
         dbg { "per-column: ${out.size}/${cols.size} columns satin" }
@@ -453,6 +454,10 @@ object NarrowSatin {
     var BAND_NORMAL_P90 = 62.16
     var BAND_RATIO_P90 = 7.39
     var BAND_TURN_P90 = 41.85
+    /** Measurement switches: SATIN_ALT_BANDWIN = limit on SatinBand.turnWin5Max (°/mm); SATIN_ALT_GAPTOL = uncovered
+     * area (mm²) still counted as covered (P2: one 0.1×0.1mm PES unit = 0.01mm²). Defaults change nothing. */
+    @Volatile var bandWinLimit: Double = System.getenv("SATIN_ALT_BANDWIN")?.toDoubleOrNull() ?: Double.POSITIVE_INFINITY
+    @Volatile var gapTol: Double = System.getenv("SATIN_ALT_GAPTOL")?.toDoubleOrNull() ?: 0.0
 
     /** false = the stage-3 rule (any needed jump inside a piece → tatami); measurement switch only. */
     @Volatile var allowJumps: Boolean = System.getenv("SATIN_ALT_OLDJUMP") != "1"
@@ -480,11 +485,11 @@ object NarrowSatin {
             if (made != null) {
                 val worst = lastSections.mapNotNull { SatinBand.summary(it.left, it.right,
                     it.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) }
-                val band = worst.isEmpty() || worst.all { it.normalP90 <= BAND_NORMAL_P90 && it.ratioP90 <= BAND_RATIO_P90 && it.turnP90 <= BAND_TURN_P90 }
+                val band = worst.isEmpty() || worst.all { it.normalP90 <= BAND_NORMAL_P90 && it.ratioP90 <= BAND_RATIO_P90 && it.turnP90 <= BAND_TURN_P90 && it.turnWin5Max <= bandWinLimit }
                 val c = regionMm.centroid
                 val joints = SatinBand.jointAngles(lastSections.map { Triple(it.left, it.right, it.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) })
                 Stats.bands += Stats.Band(c.x, c.y, regionMm.area, worst.maxOfOrNull { it.normalP90 } ?: 0.0, worst.maxOfOrNull { it.ratioP90 } ?: 0.0,
-                    worst.maxOfOrNull { it.turnP90 } ?: 0.0, bandFilter && !band, "on", joints.maxOrNull() ?: 0.0, joints.size)
+                    worst.maxOfOrNull { it.turnP90 } ?: 0.0, bandFilter && !band, "on", joints.maxOrNull() ?: 0.0, joints.size, worst.maxOfOrNull { it.turnWin5Max } ?: 0.0)
                 if (bandFilter && !band) { dbg { "not a band: $worst" }; continue }
                 dbg { "variant phase=$phase reversed=$reversed" }; Stats.record(lastSections); if (usedJump) Stats.jumpKeptPieces++; return made
             }
@@ -519,7 +524,7 @@ object NarrowSatin {
         val gap = if (out > 0.0) Double.NaN else SatinCoverage.uncoveredAreaMm2(regionMm, groups)
         dbg { "outside=%.2fmm uncovered=%.3fmm2 area=%.1f".format(out, gap, regionMm.area) }
         lastGap = gap
-        if (out > 0.0 || gap > 0.0) return null
+        if (out > 0.0 || gap > gapTol) return null
         dbg { "ACCEPTED" }
         return groups
     }
@@ -678,7 +683,7 @@ object NarrowSatin {
         val colLog = java.util.Collections.synchronizedList(mutableListOf<String>())
         @Volatile var columnsRejected = 0
         /** Per accepted (or band-rejected) piece: centroid mm, area mm², worst section band summary, rejected flag. */
-        data class Band(val x: Double, val y: Double, val area: Double, val normalP90: Double, val ratioP90: Double, val turnP90: Double, val rejected: Boolean, val source: String = "on", val jointMax: Double = 0.0, val joints: Int = 0)
+        data class Band(val x: Double, val y: Double, val area: Double, val normalP90: Double, val ratioP90: Double, val turnP90: Double, val rejected: Boolean, val source: String = "on", val jointMax: Double = 0.0, val joints: Int = 0, val turnWin5Max: Double = 0.0)
         /** SATIN_ALT_BANDLOG=1: also record main's RegionSatin (constant width) attempts, source "off"; measurement only. */
         val logOff: Boolean = System.getenv("SATIN_ALT_BANDLOG") == "1"
         val bands = java.util.Collections.synchronizedList(mutableListOf<Band>())
