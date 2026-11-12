@@ -448,7 +448,7 @@ object NarrowSatin {
 
     /** Band test (SATIN_ALT_BAND=1): a piece is satin only if every section passes. Limits = Ink/Stitch font columns'
      * p99 of the per-column p90 (FontBandMeasure, docs/experiments/satin-alt/font-band.tsv); set after measuring. */
-    @Volatile var bandFilter: Boolean = System.getenv("SATIN_ALT_BAND") == "1"
+    @Volatile var bandFilter: Boolean = System.getenv("SATIN_ALT_BAND") == "1" || System.getenv("SATIN_ALT_SIMPLE") == "1"
     // Ink/Stitch font satin columns with ≥ 20 rows (38212 columns, embroidery-fonts c7e3a05), p99 of the per-column p90
     // (font-band.tsv). Short columns are excluded: fonts use them as deliberate corner/miter pieces (e.g. the corner of "L").
     var BAND_NORMAL_P90 = 62.16
@@ -472,10 +472,87 @@ object NarrowSatin {
      */
     private val VARIANTS = listOf(0.5, 0.25, 0.75).flatMap { listOf(it to false, it to true) }
 
+    /**
+     * SATIN_ALT_SIMPLE=1 (user decision 2026-11-12, scope option 1): variable-width satin only for a piece whose
+     * centerline is one open line (2 ends, no branch) and that passes the band test; no opening split, no fork split.
+     */
+    @Volatile var simpleMode: Boolean = System.getenv("SATIN_ALT_SIMPLE") == "1"
+
+    private var simpleLine: List<Coordinate>? = null
+
+    /**
+     * One-stroke test (SIMPLE): drop spurs — a centerline line with a free end whose length ≤ the local width (2 × distance
+     * to the boundary) at its other end — then join what is left at forks ([chains]). One chain left (open, or a closed
+     * loop) = one stroke. Returns the chain or null, and a reason line (raw lines, spurs dropped, chains left, closed).
+     */
+    fun simpleChain(regionMm: Polygon, raw: List<List<Coordinate>>): Pair<List<Coordinate>?, String> {
+        if (raw.isEmpty()) return null to "no centerline"
+        val boundary = regionMm.boundary
+        var lines = raw
+        var dropped = 0; val spurInfo = ArrayList<String>()
+        while (lines.size > 1) {
+            val ends = lines.flatMap { listOf(it.first(), it.last()) }
+            fun near(e: Coordinate) = ends.count { it.distance(e) < NODE_MM } > 1 ||
+                lines.any { l -> l.first() != e && l.last() != e && factory.createLineString(l.toTypedArray()).distance(factory.createPoint(e)) < NODE_MM }
+            val spur = lines.withIndex().firstOrNull { (_, l) ->
+                val len = factory.createLineString(l.toTypedArray()).length
+                val aFree = !near(l.first()); val bFree = !near(l.last())
+                if (aFree == bFree) false else {
+                    val attached = if (aFree) l.last() else l.first()
+                    len <= 2 * boundary.distance(factory.createPoint(attached))
+                }
+            } ?: break
+            spurInfo += "%.2f".format(factory.createLineString(spur.value.toTypedArray()).length)
+            lines = lines.filterIndexed { i, _ -> i != spur.index }; dropped++
+        }
+        // Join lines that meet end to end with no third line there (degree-2 node: a corner such as a V apex, not a
+        // branch); then join at forks as [chains] does.
+        val work = lines.map { it.toMutableList() }.toMutableList()
+        var merged = true
+        while (merged && work.size > 1) {
+            merged = false
+            loop@ for (i in work.indices) for (j in work.indices) if (i < j) {
+                for ((ai, aEnd) in listOf(0 to work[i].first(), 1 to work[i].last())) for ((bi, bEnd) in listOf(0 to work[j].first(), 1 to work[j].last())) {
+                    // Meeting ends, or ends of a band bent at a sharp corner (AutoTrace leaves a gap there): the straight
+                    // segment between them stays inside the piece and no third line end is nearer than that gap.
+                    val gap = aEnd.distance(bEnd)
+                    if (gap >= NODE_MM && !regionMm.buffer(1e-6).covers(factory.createLineString(arrayOf(aEnd, bEnd)))) continue
+                    val others = work.indices.filter { it != i && it != j }.flatMap { listOf(work[it].first(), work[it].last()) }
+                    if (others.any { it.distance(aEnd) <= maxOf(gap, NODE_MM) || it.distance(bEnd) <= maxOf(gap, NODE_MM) }) continue
+                    val a = if (ai == 1) work[i] else work[i].reversed()
+                    val b = if (bi == 0) work[j] else work[j].reversed()
+                    val m = (a + b.drop(1)).toMutableList()
+                    val rest = work.filterIndexed { k, _ -> k != i && k != j }
+                    work.clear(); work += rest; work += m; merged = true; break@loop
+                }
+            }
+        }
+        val joined = chains(work)
+        val closed = joined.size == 1 && joined[0].first().distance(joined[0].last()) < NODE_MM
+        val gaps = if (work.size == 2) {
+            val ends = listOf(work[0].first(), work[0].last()); val ends2 = listOf(work[1].first(), work[1].last())
+            val (a, b) = ends.flatMap { x -> ends2.map { y -> x to y } }.minBy { (x, y) -> x.distance(y) }
+            ", end gap %.2fmm local width %.2fmm".format(a.distance(b), 2 * boundary.distance(factory.createPoint(Coordinate((a.x + b.x) / 2, (a.y + b.y) / 2))))
+        } else ""
+        val why = "raw ${raw.size} lines, spurs dropped $dropped ${spurInfo}, chains ${joined.size}, closed $closed$gaps"
+        return (if (joined.size == 1) joined[0] else null) to why
+    }
+
+    /** Measurement: the finished group list of the last render (px), set by VectorArt. */
+    @Volatile var lastGroups: List<StitchGroup> = emptyList()
+
     private fun satin(regionMm: Polygon, thread: EmbThread): List<StitchGroup>? {
+        if (simpleMode) {
+            val (chain, why) = simpleChain(regionMm, centerlines(regionMm))
+            Stats.simpleLog.add("%.1f\t%.1f\t%.1f\t%s".format(regionMm.centroid.x, regionMm.centroid.y, regionMm.area, why))
+            if (chain == null) { dbg { "simple: $why" }; return null }
+            // Qualification is topology (one stroke); construction stays as before: a stroke bent at a corner (raw lines
+            // joined across the corner gap) is still sewn as one column per raw line (fork split), which covers the corner.
+            simpleLine = if (why.startsWith("raw 1 ")) chain else null
+        }
         if (debug) current = regionMm.centroid.let { "[%.1f,%.1f a=%.1f]".format(it.x, it.y, regionMm.area) }
         dbg { "satin entry widths=" + StitchTypeRule.widths(regionMm, 1.0).let { "max %.3f median %.3f centerline %.2f".format(it.maxMm, it.medianMm, it.centerlineMm) } }
-        val traced = centerlines(regionMm).ifEmpty { dbg { "no centerline" }; return null }
+        val traced = (if (simpleMode) simpleLine?.let { listOf(it) } else null) ?: centerlines(regionMm).ifEmpty { dbg { "no centerline" }; return null }
         jumpRuleHit = false
         for ((phase, reversed) in VARIANTS) {
             usedJump = false
@@ -565,7 +642,7 @@ object NarrowSatin {
         val route = if (clear(a, b)) listOf(a, b) else centerlineRoute(a, b, chains, ::clear) ?: return null
         val path = RunningStitch.runningStitch(route.map { px(it.x, it.y) },
             listOf(Units.mmToPixels(TRAVEL_MM)), Units.mmToPixels(TRAVEL_TOLERANCE_MM))
-        val prefix = path.drop(1).dropLast(1).map { Stitch(it.x, it.y) }
+        val prefix = path.drop(1).dropLast(1).map { Stitch(it.x, it.y, tags = setOf("myembro.travel")) }
         val index = next.indexOf(first)
         return next.mapIndexed { i, g -> if (i == index) g.copy(stitches = prefix + g.stitches) else g }
     }
@@ -679,6 +756,8 @@ object NarrowSatin {
         @Volatile var splitUndone = 0
         @Volatile var splitWithJumps = 0
         @Volatile var columnsAccepted = 0
+        /** SIMPLE one-stroke test per piece: centroid x, y, area, reason. */
+        val simpleLog = java.util.Collections.synchronizedList(mutableListOf<String>())
         /** Per-column log lines (piece area, column, stripe, reason, value, limit); measurement only. */
         val colLog = java.util.Collections.synchronizedList(mutableListOf<String>())
         @Volatile var columnsRejected = 0
@@ -687,7 +766,7 @@ object NarrowSatin {
         /** SATIN_ALT_BANDLOG=1: also record main's RegionSatin (constant width) attempts, source "off"; measurement only. */
         val logOff: Boolean = System.getenv("SATIN_ALT_BANDLOG") == "1"
         val bands = java.util.Collections.synchronizedList(mutableListOf<Band>())
-        fun reset() { angles.clear(); bands.clear(); mixedPieces = 0; jumpRuleTatami = 0; jumpKeptPieces = 0; splitUndone = 0; splitWithJumps = 0 }
+        fun reset() { angles.clear(); bands.clear(); simpleLog.clear(); mixedPieces = 0; jumpRuleTatami = 0; jumpKeptPieces = 0; splitUndone = 0; splitWithJumps = 0 }
         fun record(sections: List<StrokeToSatin.Section>) {
             if (sections.size < 2) return
             val rows = sections.map { s ->

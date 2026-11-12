@@ -355,7 +355,7 @@ object VectorArt {
                 }
                 val previousType=rules.classify(piece,scale)
                 val type = SmallRegionStitches.type(StitchTypeRule.maxWidth(piece)*scale,previousType)
-                if (narrowSatin == NarrowSatin.Experiment.ON && (narrowShapes == null || index in narrowShapes) && type == StitchTypeRule.Type.TATAMI && regionOverride == null) {
+                if (narrowSatin == NarrowSatin.Experiment.ON && !NarrowSatin.simpleMode && (narrowShapes == null || index in narrowShapes) && type == StitchTypeRule.Type.TATAMI && regionOverride == null) {
                     val pieceMm = toMm.transform(piece)
                     val split = NarrowSatin.split(pieceMm as Polygon, thread)
                     // Quality rule (user, 2026-11-12): only a new line exposed outside the block is forbidden; travel inside
@@ -465,7 +465,33 @@ object VectorArt {
                 }
             }
             fix(groups); if (captureRegions) fix(ownedGroups)
+            if (NarrowSatin.simpleMode) {
+                // SIMPLE (user rule 2026-11-12): a needle-down move between groups is allowed only where later same-colour
+                // stitches cover it (within SatinCoverage 0.27mm); otherwise trim (jump + hand cut).
+                fun cover(list: MutableList<StitchGroup>) {
+                    fun mm(x: io.github.linker2k.myembro.engine.inkstitch.stitch_plan.Stitch) = Coordinate(Units.pixelsToMm(x.x), Units.pixelsToMm(x.y))
+                    val tree = org.locationtech.jts.index.strtree.STRtree()
+                    list.forEachIndexed { gi, g -> g.stitches.zipWithNext().forEach { (x, y) -> if (!y.jump) {
+                        val l = factory.createLineString(arrayOf(mm(x), mm(y))); tree.insert(l.envelopeInternal, gi to l) } } }
+                    for (k in 0 until list.size - 1) {
+                        val a = list[k]; val b = list[k + 1]
+                        if (a.trimAfter || a.color != b.color) continue
+                        val p = a.stitches.lastOrNull() ?: continue; val q = b.stitches.firstOrNull() ?: continue
+                        val d = kotlin.math.hypot(p.x - q.x, p.y - q.y)
+                        if (d < Units.mmToPixels(0.1) || d >= Units.mmToPixels(3.0)) continue
+                        val move = factory.createLineString(arrayOf(mm(p), mm(q)))
+                        val env = org.locationtech.jts.geom.Envelope(move.envelopeInternal).apply { expandBy(SatinCoverage.allowedDistanceMm) }
+                        @Suppress("UNCHECKED_CAST")
+                        val later = (tree.query(env) as List<Pair<Int, org.locationtech.jts.geom.LineString>>)
+                            .filter { (gi, _) -> gi > k && list[gi].color == a.color }.map { it.second }
+                        val covered = later.isNotEmpty() && factory.createMultiLineString(later.toTypedArray()).buffer(SatinCoverage.allowedDistanceMm).covers(move)
+                        if (!covered) list[k] = a.copy(trimAfter = true)
+                    }
+                }
+                cover(groups); if (captureRegions) cover(ownedGroups)
+            }
         }
+        NarrowSatin.lastGroups = groups.toList()
         // Same finishing as Ink/Stitch lettering: locks at thread boundaries, no zero-length motions.
         val owners = mutableListOf<String?>()
         val pattern = if (groups.isEmpty()) EmbPattern(emptyList(), emptyList()) else GeneratedPatternProcessor.fromGroups(if (captureRegions) ownedGroups else groups,

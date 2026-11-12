@@ -250,6 +250,37 @@ object SatinAltMeasure {
         }
     }
 
+    /**
+     * Needle-down travel not covered by later same-colour stitches (mm): segments tagged "travel" (Ink/Stitch fill
+     * travel) or "myembro.travel" (ours), and moves between consecutive same-colour groups shorter than collapse_len
+     * (3.0mm, sewn by the stitch plan) without a trim. Covered = within SatinCoverage 0.27mm of later needle segments.
+     */
+    fun travelUncoveredMm(groups: List<io.github.linker2k.myembro.engine.inkstitch.stitch_plan.StitchGroup>): Pair<Double, Double> {
+        fun mm(x: io.github.linker2k.myembro.engine.inkstitch.stitch_plan.Stitch) = Coordinate(Units.pixelsToMm(x.x), Units.pixelsToMm(x.y))
+        data class Seg(val gi: Int, val si: Int, val line: LineString)
+        val tree = org.locationtech.jts.index.strtree.STRtree(); val travel = ArrayList<Seg>()
+        groups.forEachIndexed { gi, g ->
+            g.stitches.zipWithNext().forEachIndexed { si, (x, y) -> if (!y.jump) {
+                val l = factory.createLineString(arrayOf(mm(x), mm(y))); tree.insert(l.envelopeInternal, Seg(gi, si, l))
+                if ("travel" in y.tags || "myembro.travel" in y.tags) travel += Seg(gi, si, l) } }
+            if (gi + 1 < groups.size) {
+                val b = groups[gi + 1]; val p = g.stitches.lastOrNull(); val q = b.stitches.firstOrNull()
+                if (p != null && q != null && !g.trimAfter && g.color == b.color) {
+                    val l = factory.createLineString(arrayOf(mm(p), mm(q))); if (l.length in 0.1..3.0) travel += Seg(gi, Int.MAX_VALUE, l)
+                }
+            }
+        }
+        var total = 0.0; var uncovered = 0.0
+        for (t in travel) {
+            total += t.line.length
+            val env = org.locationtech.jts.geom.Envelope(t.line.envelopeInternal).apply { expandBy(SatinCoverage.allowedDistanceMm) }
+            @Suppress("UNCHECKED_CAST")
+            val later = (tree.query(env) as List<Seg>).filter { (it.gi > t.gi || (it.gi == t.gi && it.si > t.si)) && groups[it.gi].color == groups[t.gi].color }.map { it.line }
+            uncovered += if (later.isEmpty()) t.line.length else diff(t.line, factory.createMultiLineString(later.toTypedArray()).buffer(SatinCoverage.allowedDistanceMm)).length
+        }
+        return total to uncovered
+    }
+
     @JvmStatic fun main(args: Array<String>) {
         if (args[0] == "png") { // png <out> <id,...>: render saved OFF/ON PES (for runs made with SATIN_ALT_PNG=0)
             for (id in args[2].split(',')) for (m in NarrowSatin.Experiment.entries)
@@ -306,6 +337,12 @@ object SatinAltMeasure {
             File(args[2].replace(".tsv", ".pes")).writeBytes(pes); png(PesReader.read(pes), File(args[2].replace(".tsv", ".png")))
             return
         }
+        if (args[0] == "simplelog") { // simplelog <svg-dir> <out.tsv> <id>: SIMPLE one-stroke reasons per satin-preferred piece
+            val c = loadCase(File(args[1]), args[3]); NarrowSatin.Stats.reset()
+            VectorArt.render(c.art, c.width, name = args[3], hoop = c.hoop, narrowSatin = NarrowSatin.Experiment.ON)
+            File(args[2]).writeText("x\ty\tarea\treason\n" + NarrowSatin.Stats.simpleLog.distinct().joinToString("\n") + "\n")
+            println("SIMPLELOG ${NarrowSatin.Stats.simpleLog.distinct().size} pieces"); return
+        }
         if (args[0] == "jumpcheck") { jumpCheck(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "travelcheck") { travelCheck(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "offcheck") { offCheck(File(args[1]), args[2].split(','), args.getOrNull(3)?.let(::File)); return }
@@ -341,6 +378,12 @@ object SatinAltMeasure {
                         .also { shapesOn = it.second }.first
                         else VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = mode)
                     val ms = (System.nanoTime() - t0) / 1_000_000
+                    val (travelTotal, travelUncovered) = travelUncoveredMm(NarrowSatin.lastGroups)
+                    val sewnCentroids = r.parts.filter { it.method == StitchTypeRule.Type.SATIN && it.paths.isNotEmpty() }
+                        .map { PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }.filter { !it.isEmpty }.mapNotNull { it.centroid.coordinate }
+                    val src = if (mode == NarrowSatin.Experiment.ON) "on" else "off"
+                    val sewnBands = NarrowSatin.Stats.bands.filter { b -> b.source == src && sewnCentroids.any { it.distance(Coordinate(b.x, b.y)) < 0.3 } }
+                    val notBand = sewnBands.count { b -> b.normalP90 > NarrowSatin.BAND_NORMAL_P90 || b.ratioP90 > NarrowSatin.BAND_RATIO_P90 || b.turnP90 > NarrowSatin.BAND_TURN_P90 }
                     val st = NarrowSatin.Stats
                     val ruleCounts = mapOf("jump_rule_tatami" to st.jumpRuleTatami, "jump_kept_pieces" to st.jumpKeptPieces,
                         "split_undone" to st.splitUndone, "split_with_jumps" to st.splitWithJumps, "mixed_pieces" to st.mixedPieces)
@@ -353,7 +396,9 @@ object SatinAltMeasure {
                     for (ch in needleLines(r.pattern).chunked(2000)) outsideLen += diff(factory.createMultiLineString(ch.toTypedArray()), allowed).length
                     val strict = NarrowSatin.sameColorJumps(r.pattern).size
                     put(mode.name, JsonObject(m + ("render_ms" to JsonPrimitive(ms)) + ruleCounts.mapValues { JsonPrimitive(it.value) } +
-                        ("travel_outside_mm" to JsonPrimitive("%.2f".format(outsideLen).toDouble())) + ("strict_jumps" to JsonPrimitive(strict))))
+                        ("travel_outside_mm" to JsonPrimitive("%.2f".format(outsideLen).toDouble())) + ("strict_jumps" to JsonPrimitive(strict)) +
+                        ("travel_total_mm" to JsonPrimitive("%.2f".format(travelTotal).toDouble())) + ("travel_uncovered_mm" to JsonPrimitive("%.2f".format(travelUncovered).toDouble())) +
+                        ("band_pieces_sewn" to JsonPrimitive(sewnBands.size)) + ("not_band_pieces" to JsonPrimitive(notBand))))
                     val pes = PesWriter.write(PesWriter.prepareForOutput(r.pattern), PesWriteSettings(hoop = HoopSpec.H130x180))
                     File(out, "$key-${mode.name}.pes").writeBytes(pes)
                     if (System.getenv("SATIN_ALT_PNG") != "0") png(PesReader.read(pes), File(out, "$key-${mode.name}.png"))

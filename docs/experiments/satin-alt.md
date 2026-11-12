@@ -401,6 +401,47 @@ Follow-up (measurement only, defaults unchanged):
    (**unverified, 미확인**: position not matched to the preview).
 Crop: `~/myembro-private/reports/satin-alt-tiger-stripe2.png` (OFF / stripe / stripe + gap tolerance).
 
+### Stage 7: reduced scope (user decision 2026-11-12, option 1) — `SATIN_ALT_SIMPLE=1`
+
+Decision: variable-width satin only for a piece whose centerline is **one open line** (2 ends, no branch) **and** that
+passes the band test (font p99 limits, Stage 6). Branched, wide and fork-split pieces are sewn as main sews them (no
+opening split, no fork split). Travel rule: a needle-down move, even inside the block, is allowed only where later
+same-colour stitches cover it (within `SatinCoverage` 0.27mm); otherwise jump + trim (VectorArt, SIMPLE only, for moves
+the stitch plan would sew: < 3.0mm `collapse_len`). New metric `travel_uncovered_mm`: needle-down travel (Ink/Stitch fill
+"travel" tag, our "myembro.travel" tag, and stitched moves between same-colour groups < 3.0mm) farther than 0.27mm from
+every later same-colour needle segment; must not exceed OFF. Auto-satin underpaths (sewn before the satin that covers
+them, upstream) are not counted.
+
+First run (`run126s`, stopped by the manager after c29 showed 158mm²): a strict "one open AutoTrace line" test dropped the
+large c29 petals. Per-piece reasons (`simplelog`): the 6 large petals have 2 raw lines whose ends do not meet — AutoTrace
+leaves a 1.43–4.16mm gap at the sharp corner of a bent band (local width 1.33–1.76mm). Revised one-stroke test
+(`NarrowSatin.simpleChain`): drop spurs (a line with a free end no longer than the local width at its attached end), join
+lines meeting end to end with no third end nearby, also across a corner gap when the straight join stays inside the piece,
+then join at forks; one chain left (open or closed loop) = one stroke. Construction is unchanged: a corner-joined stroke is
+still sewn as one column per raw line (one straight centerline across the corner left 0.85–9.3mm² uncovered).
+
+Basis (`FontSpurMeasure`, `font-spur.tsv`, 40 fonts, letters A–Z, every satin column = one stroke by design, n = 4558):
+raw AutoTrace centerline 1 line 4214, 0 lines 42, > 1 line 302; with the spur/corner rules **4452 (97.7%) are one chain**
+(238/302 multi-line columns restored; spurs dropped in 143 columns).
+
+Three designs (`run15b`, SIMPLE vs OFF):
+
+| design | mode | satin mm² | parts | gap mm² | travel uncovered mm | travel outside mm | jumps (strict) | cell max | blockers | mirror |
+|---|---|---|---|---|---|---|---|---|---|---|
+| c29-dark58 | OFF | 0.0 | 0 | 0.01 | 33.57 | 0.0 | 17 | 9 | 0 | 8/8 |
+| c29-dark58 | SIMPLE | 758.1 | 16 | 0.0 | 1.83 | 0.0 | 20 | 9 | 0 | 8/8 |
+| F-sheet-130x180 | OFF | 330.3 | 5 | 27.2 | 597.6 | 0.0 | 145 | 15 | 0 | – |
+| F-sheet-130x180 | SIMPLE | 1464.0 | 54 | 27.35 | 487.15 | 0.0 | 188 | 16 | 0 | – |
+| c01-minhwa-tiger-magpie | OFF | 1536.4 | 8 | 72.88 | 522.22 | 5.31 | 153 | 20 | 0 | – |
+| c01-minhwa-tiger-magpie | SIMPLE | 2187.6 | 37 | 74.09 | 413.24 | 4.85 | 223 | 20 | 0 | – |
+
+travel uncovered and travel outside ≤ OFF everywhere; blockers 0. Two problems before the 126 rerun: (1) jumps rise
+(17→20, 145→188, 153→223) because the covered-travel rule also turns main's own short moves (e.g. tatami → tatami)
+into jump + trim — OFF does not apply it; (2) F-sheet crop still shows the yellow wavy-band corner fan, the bottom yellow
+fan and a radial red area at the right edge: they pass both the one-stroke test and the band test. Crops:
+`~/myembro-private/reports/satin-alt-simple-{c29,fsheet,tiger}.png`. 126 rerun (`run126s2`) not started.
+
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output
