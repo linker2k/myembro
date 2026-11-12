@@ -201,6 +201,50 @@ object NarrowSatin {
         return chains
     }
 
+    /** SATIN_ALT_STRIPE=1 (measurement): per-column mode uses [stripeColumns]. Neck rate (mm width per mm length) from
+     * SATIN_ALT_NECK; basis = font column width-rate p99 (font-band.tsv, columns ≥ 20 rows). */
+    @Volatile var stripeMode: Boolean = System.getenv("SATIN_ALT_STRIPE") == "1"
+    @Volatile var neckRate: Double = System.getenv("SATIN_ALT_NECK")?.toDoubleOrNull() ?: Double.POSITIVE_INFINITY
+
+    /**
+     * One column per stripe: a chain with a free end (its endpoint is farther than the local width from every other
+     * chain), walked from that end until the width (2 × distance to the piece boundary, sampled every 0.4mm = the
+     * upstream satin row spacing) grows faster than [neckRate] — the neck where the stripe meets the outline mass.
+     * Column = piece ∩ variable-width buffer of that part (radius = distance to boundary). Returns (chain index, column).
+     */
+    fun stripeColumns(regionMm: Polygon, chains: List<List<Coordinate>>): List<Pair<Int, Geometry>> {
+        val boundary = regionMm.boundary
+        val lines = chains.map { factory.createLineString(it.toTypedArray()) }
+        fun width(c: Coordinate) = 2 * boundary.distance(factory.createPoint(c))
+        fun free(k: Int, e: Coordinate): Boolean {
+            val w = width(e); val p = factory.createPoint(e)
+            return lines.indices.none { it != k && lines[it].distance(p) <= w }
+        }
+        val out = ArrayList<Pair<Int, Geometry>>()
+        for (k in chains.indices) {
+            val c = chains[k]; if (c.size < 2) continue
+            val startFree = free(k, c.first()); val endFree = free(k, c.last())
+            if (startFree == endFree) continue // both free = isolated stroke (normal path); none free = outline segment
+            val path = if (startFree) c else c.reversed()
+            val line = factory.createLineString(path.toTypedArray()); val idx = org.locationtech.jts.linearref.LengthIndexedLine(line)
+            val step = SatinParameters().zigzag_spacing_mm
+            var s = 0.0; var prevW = width(idx.extractPoint(0.0)); var cut = line.length
+            while (s + step <= line.length) {
+                val w = width(idx.extractPoint(s + step))
+                if ((w - prevW) / step > neckRate) { cut = s; break }
+                prevW = w; s += step
+            }
+            if (cut < 1.0) continue
+            val part = idx.extractLine(0.0, cut) as LineString
+            val coords = part.coordinates
+            val radii = coords.map { boundary.distance(factory.createPoint(it)).coerceAtLeast(0.05) }.toDoubleArray()
+            val band = runCatching { org.locationtech.jts.operation.buffer.VariableBuffer(part, radii).result }.getOrNull() ?: continue
+            val col = runCatching { org.locationtech.jts.operation.overlayng.OverlayNGRobust.overlay(regionMm, band, org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION) }.getOrNull() ?: continue
+            out += k to col
+        }
+        return out
+    }
+
     /** SATIN_ALT_TY=1 (measurement): [tyColumns] instead of Voronoi columns. */
     @Volatile var tyJoints: Boolean = System.getenv("SATIN_ALT_TY") == "1"
 
@@ -357,7 +401,10 @@ object NarrowSatin {
     private fun columnsSatin(regionMm: Polygon, thread: EmbThread): List<Satin> {
         val lines = centerlines(regionMm); if (lines.size < 2) { Stats.colLog.add("${regionMm.area.toInt()}\t-1\t-\tcenterlines<2\t${lines.size}\t"); return emptyList() }
         val chains = chains(lines)
-        val cols = runCatching { if (tyJoints) tyColumns(regionMm, chains) else columns(regionMm, chains) }
+        val stripeCols = if (stripeMode) runCatching { stripeColumns(regionMm, chains) }.getOrDefault(emptyList()) else null
+        if (stripeCols != null) Stats.colLog.add("${regionMm.area.toInt()}\t-1\t-\tstripes-found\t${stripeCols.size} of ${chains.size} chains\t")
+        val cols = if (stripeCols != null) chains.indices.map { k -> stripeCols.firstOrNull { it.first == k }?.second ?: factory.createPolygon() }
+            else runCatching { if (tyJoints) tyColumns(regionMm, chains) else columns(regionMm, chains) }
             .onFailure { Stats.colLog.add("${regionMm.area.toInt()}\t-1\t-\tcolumns-failed\t${it.javaClass.simpleName}: ${it.message?.take(80)}\t") }.getOrNull() ?: return emptyList()
         val ends = chains.flatMap { listOf(it.first(), it.last()) }
         fun stripe(k: Int) = listOf(chains[k].first(), chains[k].last()).any { e -> ends.count { it.distance(e) < NODE_MM } == 1 }
@@ -365,6 +412,7 @@ object NarrowSatin {
         fun log(k: Int, reason: String, value: String = "", limit: String = "") =
             Stats.colLog.add("${regionMm.area.toInt()}\t$k\t${stripe(k)}\t$reason\t$value\t$limit")
         for ((k, col) in cols.withIndex()) {
+            if (stripeCols != null && col.isEmpty) continue // not a stripe: outline part stays tatami
             val poly = (0 until col.numGeometries).map(col::getGeometryN).filterIsInstance<Polygon>().maxByOrNull { it.area }
                 ?: run { log(k, "empty"); null } ?: continue
             if (colSeam && !stripe(k)) { log(k, "outline-column (skipped in seam test)"); continue }

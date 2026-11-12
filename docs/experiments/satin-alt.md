@@ -362,6 +362,26 @@ so more remainders are too thin (RUNNING 31 → 40); accepted columns stay 6. c2
 corner, top V apex) are not visibly smaller and the lower-left large petal returns to tatami. Crops:
 `~/myembro-private/reports/satin-alt-tiger-ty.png`, `satin-alt-c29-ty.png`. Not adopted.
 
+Stripe columns (`SATIN_ALT_STRIPE=1 SATIN_ALT_NECK=2.43`, measurement only; `NarrowSatin.stripeColumns`). Basis
+(`font-band.tsv` re-measured with two new columns): width change rate along a column (|Δ row length| ÷ distance
+between rows, per-column p90; columns ≥ 20 rows, n = 38212): p50 0.337, p90 1.257, **p99 2.430 mm/mm** = neck threshold.
+Column end width (narrower end): p10 0.21, p50 1.41, p90 3.71mm; **40.1% of font columns end narrower than 1.0mm**, so a
+tapering stripe is judged as a whole (median), not its tip. Construction: a chain with exactly one free end (endpoint
+farther than its local width from every other chain) is a stripe; walk from the free end, width sampled every 0.4mm
+(upstream satin row spacing), cut where the width grows faster than 2.43mm/mm; column = piece ∩ variable-width buffer of
+that part. Non-stripe chains (outline) stay tatami.
+
+| tiger stripe network (1244mm²) | stripes found | accepted | RUNNING | coverage | band | TATAMI | outside |
+|---|---|---|---|---|---|---|---|
+| Voronoi columns | – | 6 | 31 | 25 | 8 | 4 | 5 |
+| stripe columns | 53 of 79 chains | **11** | 19 | 16 (gaps 0.0002–0.0085mm²) | 3 | 3 | 1 |
+
+Whole design: 16 columns accepted, gap 75.37mm², 0.5mm cell max 17, blockers 0. Crop
+`~/myembro-private/reports/satin-alt-tiger-stripe.png` (OFF / Voronoi / stripe): **side effect** — two white chest pieces
+became fan/radial satin that the band test did not reject, with a visible white travel line; the left-body black stripes
+are still tatami in that crop. Not adopted. Open: why those white pieces pass the band test (per-column p90 hides a fan
+that covers part of a column — the same suspicion as the F-sheet yellow band).
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output
