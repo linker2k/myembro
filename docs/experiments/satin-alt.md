@@ -541,6 +541,7 @@ re-read the saved PES only (no re-render) → `results-126-simple-v2-cell.json`,
 `satin-alt-126-simple-v2-verify.json` over 252 files. Cell peaks rise under SIMPLE in 11 designs (+1 to +5); newly ≥ 16:
 11-sword-shield 11→16, 83-frog 15→16, F08-eagle 15→17; all ≤ 30 (no P7 block). Cell rows in earlier tables (stages
 1–6) are single-grid values.
+Blockers when the saved 130×180 PES are re-read with the default SE400 machine (12 designs, OFF = ON): MACHINE_AREA_EXCEEDED in all 12 (design > 100×100 field) + STITCH_LIMIT_EXCEEDED (> 30000 stitches) in 8; with the 130×180 machine kr-f580 the blockers are 0 in all 24 files, so they are machine choice, not SIMPLE.
 
 **User decision 2026-11-13:** the SIMPLE v2 jump increase is accepted — +1.4 strict same-colour jumps per design
 (2717 → 2897 over 126 designs, mean 21.56 → 22.99). No SE400 sew-out files are made yet (separate decision pending).
