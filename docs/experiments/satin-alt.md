@@ -1,5 +1,10 @@
 # exp/satin-alt — narrow fill parts as variable-width satin (stage 1)
 
+**Quality criteria (user, 2026-11-12, final; replace the earlier "priority 1: no extra same-colour jump"):** no thread
+beyond the shape, no patchwork, left/right symmetry, 0 blockers, no new line exposed outside the block (travel inside
+the shape/piece is allowed; across gaps jump + hand cut). Minimise jumps by order, entry/exit, direction and in-block
+travel only; more jumps never send satin back to tatami. Stages 2–4 below were measured under the old jump priority.
+
 Independent alternative to the Codex G2 design (the feat/fill-to-satin experiment code and docs were not read).
 Switch: `VectorArt.render(..., narrowSatin = NarrowSatin.Experiment.ON)`; default `OFF` = main's output, byte-identical.
 Code: `engine/.../inkstitch/svg/NarrowSatin.kt`, the switch in `VectorArt.render`, a copy of the verified port
@@ -37,7 +42,7 @@ Known pitfall (from the task brief): a satin stitch joins the two rails with a s
    `SatinCoverage.allowedDistanceMm` (0.27mm, the existing coverage tolerance). Pieces that main already wants as
    satin also try this variable-width satin first. These pieces still go through main's coverage rule (any uncovered
    area → tatami), unchanged.
-5. **Fewer jumps**: from the tatami end to each satin start, use a straight running travel (Ink/Stitch running
+5. **Travel inside the block** (final rule 2026-11-12, see "Quality criteria"): from the tatami end to each satin start, use a straight running travel (Ink/Stitch running
    defaults 2.5mm / 0.2mm) when that line lies inside the piece. Otherwise keep the normal jump. Satins are ordered
    nearest-first.
 
@@ -69,7 +74,7 @@ stitch's own half-width); gap mm² = `SatinCoverage` definition; cell max = pene
 | **total** | 104→116 | 2460.9→2825.8 | 232→256 | 638.4→2610.6 | 20171→18658 | 95.5→88.8 | 61.6→61.6 | 100→101 | 0→0 |
 
 Stage-1 verdict: satin area ×4.1 and outside area −7%, gap area unchanged, 0 blockers; **but same-colour jumps +12**
-(priority 1 worse), all from the split path (tatami remainder + separate satin parts; straight travel only works when
+(then treated as priority 1; withdrawn 2026-11-12), all from the split path (tatami remainder + separate satin parts; straight travel only works when
 the line stays inside the piece). Fork pieces (c29 V petals) stay tatami: 2-centerline pieces left 2–10% uncovered.
 
 ### Stage 2: forks split like font Y/V (`NarrowSatin.chains/columns/forked`)
@@ -207,6 +212,78 @@ by more strict same-colour jumps than under OFF goes back to OFF; re-render, ≤
 the whole design is OFF. Rerun on the 27 designs:
 
 Rerun of the 27 designs in progress at commit time; results will be added as an option record.
+
+### Stage 5: final user rule (2026-11-12)
+
+"Minimise jumps, but never add a new line exposed outside the block." Only a running line that leaves the block
+(source shape/piece outline within `SatinCoverage` 0.27mm) is forbidden; travel that stays inside is allowed. Jumps are
+reduced only by order, entry/exit points, satin direction and inside-block travel; a jump never sends satin back to
+tatami. (The interim instructions "no extra jump = priority 1" and "remove all running travel" are withdrawn.)
+
+Connections in ON output, by origin:
+
+| connection | origin | status |
+|---|---|---|
+| tatami rows and travel inside one fill area | Ink/Stitch auto_fill port (`FontTatami`), upstream defaults | kept, untouched |
+| running underpaths between satin sections of one auto-satin group | Ink/Stitch auto_satin port (`AutoSatin.route`) | kept, untouched |
+| moves shorter than `collapse_len` sewn instead of jumped | Ink/Stitch stitch plan, `collapse_len` default 3.0mm (`stitch_plan.py`), passed by main's `VectorArt.render` | kept, untouched |
+| (a) straight running travel tatami → satin, satin → satin (split path) | ours (`NarrowSatin.travelOrNull`) | kept **only inside the piece**; else jump + trim |
+| (b) running travel between auto-satin groups of a fork piece | ours (`travelOrNull`) | same |
+| (c) travel along the centerline graph (c29 top V) | ours (`centerlineRoute`) | same (path checked inside the piece) |
+| trim before a move that would leave the piece | ours (`trimAfter`) | added: the stitch plan cannot sew a short move across empty space |
+| piece order within one shape, satin entry/direction | ours, stage B (`SATIN_ALT_ORDER=1`) | order/direction only, no stitch added |
+
+Stage A = the rule above; stage B = A + nearest-first piece order inside one shape and the auto-satin routing (section
+order × rail direction) whose start is nearest the previous stitch, among those passing every check.
+
+12 cases (stage-3 set + full c29), strict same-thread jumps (`NarrowSatin.sameColorJumps`), travel outside = needle-down
+length beyond footprint + 0.27mm. run10 (with the ON-only trim of short moves that would leave the block):
+
+| version | jumps total | per design | max increase | max ratio | satin mm² | travel outside mm | blockers | mirror same/pairs | gap mm² |
+|---|---|---|---|---|---|---|---|---|---|
+| OFF | 146 | 12.17 | – | – | 638.4 | 2.44 | 0 | 32/32 | 61.6 |
+| A (rule only) | 175 | 14.58 | +9 (c21) | 2.80 (c21, 5→14) | 6098.2 | **0.00** | 0 | 27/29 | 61.6 |
+| B (A + order/entry/direction) | 180 | 15.00 | +9 (c26) | 2.80 (c21) | 6114.4 | **0.00** | 0 | 27/29 | 61.7 |
+
+Before the ON-only trim (run9) ON exceeded OFF in travel outside on c29 full (1.39 → 3.97 mm) and c09: ON moved piece
+ends, so more short (< 3mm, Ink/Stitch collapse) moves crossed empty space; the trim fixes that (ON 0.00 < OFF 2.44).
+Stage B's greedy nearest piece order and entry choice did **not** reduce jumps (A 175 → B 180); not adopted.
+Per-design jumps OFF/A/B where they differ: c29-dark58 17/18/18, c29 full 51/55/55, c04 24/31/32, c09 19/22/22,
+c21 5/14/14, c26 22/27/31. "Abnormal increase" threshold: **unverified (미확인)**.
+
+
+### Stage 6: band test (fan / radial satin), tiger stripes
+
+User report: F-sheet small butterfly and c01 tiger have fan/radial satin instead of variable-width bands; c29 joints show
+wedges. Metric (`SatinBand`, same code for Ink/Stitch font columns, ON sections and main's RegionSatin sections; rows =
+SatinColumn's own `routingPairs`): per column p90 of (a) row vs rail-normal angle, (b) row length ÷ local width,
+(c) row direction turn per mm between neighbouring rows; joint angle between adjacent columns' closest rows (≤ 1mm).
+
+Basis (`FontBandMeasure`, `font-band.tsv` 77707 columns, `font-band-joints.tsv` 29169 joints): straight columns give
+0.4° / 1.000 / 0.1°/mm (geneva_simple "I"), so the metric works; short columns are deliberate corner pieces ("L" corner:
+6 rows, 45°, ratio 9.2). Columns with ≥ 20 rows (38212), p99 of the per-column p90: **normal 62.2°, ratio 7.39,
+turn 41.85°/mm** (used as limits, `SATIN_ALT_BAND=1`). Normal angle and joint angle do not separate: fonts' own p50 normal
+is 27° (slanted satin) and joints reach 90° (font joints p50 8.9°, p90 85°; Y V K X W M A p90 81°).
+
+Satin pieces failing the limits (sewn ones; `bandcheck`, `SATIN_ALT_BANDLOG=1` also records main's RegionSatin):
+
+| design | ON satin pieces | not a band (area) | OFF (main) satin pieces | not a band |
+|---|---|---|---|---|
+| c29-dark58 | 17 | 1 (11.6mm²; turn 50.8) | 0 | – |
+| F-sheet-130x180 | 57 | 12 (267.9 of 1194.3mm²; all by turn) | 5 | 1 |
+| c01-minhwa-tiger-magpie | 52 | 23 (482.5 of 1161.0mm²; 22 by turn) | 8 | 4 |
+
+With the band test (run11): satin c29 774→758mm² (mirror 7/8→8/8), F-sheet 1650→1508, tiger 2752→2312; gap F-sheet OFF
+27.2 / ON 20.2 / ON+band 27.25 mm² — the white gaps are main's own (ON's fan satin had filled part of them); tiger gap
+OFF 72.9 / ON 74.0 / ON+band 74.1. Blockers 0, travel outside ≤ OFF. Crops: `~/myembro-private/reports/satin-alt-band-fsheet.png`
+(OFF / ON / ON+band; the radial red fill beside the body is gone, the wavy yellow band's corner fan still passes) and
+`satin-alt-band-tiger.png`. The c29 joint wedges are **not** caught: font Y/V joints have the same angles.
+
+Tiger back stripes (OFF and ON tatami): the black stripes and the outline are one narrow network (split candidate 1244mm²,
+max 4.0mm, median 2.2mm, centerline 566mm) inside a 1320mm² piece; the fork split cuts it into ~79 columns and one
+column without rungs rejected the whole network (all-or-nothing). Per-column acceptance (`SATIN_ALT_COLS=1`, split path,
+each column checked alone): only 6/79 columns pass (tiger satin 2520.7mm², gap 75.1, blockers 0); per-column rejection
+reasons are not logged yet (likely the coverage check at the Voronoi seams: **unverified, 미확인**).
 
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 

@@ -340,16 +340,31 @@ object VectorArt {
         fun area(index: Int, role: String, area: Geometry, thread: EmbThread, w: Double, rgb: Int) {
             val later = footprints.drop(index + 1)
             val visible = if (later.isEmpty() || !removeOverlaps) area else area.difference(UnaryUnionOp.union(later))
-            for (piece in (0 until visible.numGeometries).map { visible.getGeometryN(it) }.filterIsInstance<Polygon>()) {
+            val pieceList = (0 until visible.numGeometries).map { visible.getGeometryN(it) }.filterIsInstance<Polygon>().toMutableList()
+            // Stage B (ON + SATIN_ALT_ORDER=1): pieces of one shape do not overlap, so they are sewn nearest-first from the
+            // last stitch (order only, no stitch added). Otherwise main's order.
+            val reorder = narrowSatin == NarrowSatin.Experiment.ON && NarrowSatin.optimizeOrder && (narrowShapes == null || index in narrowShapes)
+            while (pieceList.isNotEmpty()) {
+                val piece = if (!reorder) pieceList.removeAt(0) else {
+                    val last = previous()
+                    val at = if (last == null) 0 else {
+                        val p = factory.createPoint(toMm.inverse.transform(Coordinate(Units.pixelsToMm(last.x), Units.pixelsToMm(last.y)), Coordinate()))
+                        pieceList.indices.minBy { pieceList[it].distance(p) }
+                    }
+                    pieceList.removeAt(at)
+                }
                 val previousType=rules.classify(piece,scale)
                 val type = SmallRegionStitches.type(StitchTypeRule.maxWidth(piece)*scale,previousType)
                 if (narrowSatin == NarrowSatin.Experiment.ON && (narrowShapes == null || index in narrowShapes) && type == StitchTypeRule.Type.TATAMI && regionOverride == null) {
                     val pieceMm = toMm.transform(piece)
                     val split = NarrowSatin.split(pieceMm as Polygon, thread)
-                    // Priority 1 (user): a split must not add jumps. One tatami remainder, and every satin reached by
-                    // travel inside the piece (checked below before anything is emitted); else main's tatami.
+                    // Quality rule (user, 2026-11-12): only a new line exposed outside the block is forbidden; travel inside
+                    // the piece is allowed. Several tatami remainders or a move that would leave the piece: jump + hand cut,
+                    // satin kept (never back to tatami for jumps). allowJumps false = the old stage-3 rule.
                     val wideParts = split?.wideMm?.let { w -> (0 until w.numGeometries).count { w.getGeometryN(it) is Polygon && !w.getGeometryN(it).isEmpty } } ?: 0
-                    if (split != null && split.satins.isNotEmpty() && wideParts <= 1) {
+                    if (split != null && split.satins.isNotEmpty() && wideParts > 1 && !NarrowSatin.allowJumps) NarrowSatin.Stats.splitUndone++
+                    if (split != null && split.satins.isNotEmpty() && (wideParts <= 1 || NarrowSatin.allowJumps)) {
+                        var splitJumped = wideParts > 1
                         val back = toMm.inverse
                         val wide = back.transform(split.wideMm)
                         val mark = groups.size; val partMark = parts.size; val ownedMark = ownedGroups.size; val ordinalMark = regionOrdinal
@@ -365,8 +380,14 @@ object VectorArt {
                             val nextSatin = left.minBy { s -> s.groups.first { it.stitches.isNotEmpty() }.stitches.first()
                                 .let { if (from == null) 0.0 else kotlin.math.hypot(it.x - from.x, it.y - from.y) } }
                             left.remove(nextSatin)
-                            // The first move into this piece is a jump in main too; later moves must stay inside the piece.
-                            val made = (if (groups.size == mark) nextSatin.groups else NarrowSatin.travelOrNull(pieceMm, from, nextSatin.groups)) ?: run {
+                            // The first move into the piece is main's own move. Later moves: running travel inside the
+                            // piece, else a trim (jump + hand cut); only lines exposed outside the block are forbidden.
+                            // Old rule (allowJumps false): undo the split.
+                            val made = (if (groups.size == mark) nextSatin.groups else NarrowSatin.travelOrNull(pieceMm, from, nextSatin.groups)
+                                ?: if (NarrowSatin.allowJumps) { groups[groups.lastIndex] = groups.last().copy(trimAfter = true)
+                                    if (captureRegions && ownedGroups.isNotEmpty()) ownedGroups[ownedGroups.lastIndex] = ownedGroups.last().copy(trimAfter = true)
+                                    splitJumped = true; nextSatin.groups } else null) ?: run {
+                                NarrowSatin.Stats.splitUndone++
                                 // Undo this piece's split output and sew the piece as main does.
                                 while (groups.size > mark) groups.removeAt(groups.lastIndex)
                                 while (parts.size > partMark) parts.removeAt(parts.lastIndex)
@@ -390,11 +411,11 @@ object VectorArt {
                             parts += Part(index, role, StitchTypeRule.Type.SATIN, thread, w, rgb, StitchTypeRule.widths(src, 1 / scale),
                                 boundaryPaths(nextSatin.regionMm), satinId, null, SatinCoverage.Border.NONE, nextSatin.regionMm.area)
                         }
-                        if (left.isEmpty() && groups.size > mark) { if (wideParts > 0) NarrowSatin.Stats.mixedPieces++; continue }
+                        if (left.isEmpty() && groups.size > mark) { if (wideParts > 0) NarrowSatin.Stats.mixedPieces++; if (splitJumped) NarrowSatin.Stats.splitWithJumps++; continue }
                     }
                 }
                 emit(index, role, piece, thread, w, rgb, type, satin = {
-                    (if (narrowSatin == NarrowSatin.Experiment.ON && (narrowShapes == null || index in narrowShapes)) NarrowSatin.whole(toMm.transform(piece), thread) else null)
+                    (if (narrowSatin == NarrowSatin.Experiment.ON && (narrowShapes == null || index in narrowShapes)) NarrowSatin.whole(toMm.transform(piece), thread, previous()) else null)
                         ?: RegionSatin.groups(toMm.transform(piece), { x, y -> Point(Units.mmToPixels(x), Units.mmToPixels(y)) }, thread).orEmpty()
                 }, retainedSmall=previousType==StitchTypeRule.Type.RUNNING)
             }
@@ -426,6 +447,24 @@ object VectorArt {
                     }, running = { Stroke(subpaths(shape).map { it.points.map { q -> px(q.x, q.y) } }, thread).toStitchGroups(previous()) })
                 }
             }
+        }
+        // ON only (user rule 2026-11-12: no new line exposed outside the block): the stitch plan sews same-colour moves
+        // shorter than collapse_len (3.0mm) instead of jumping. ON changes piece ends, so such a move may now cross empty
+        // space; trim before it (jump + hand cut) when its straight line leaves every footprint + SatinCoverage 0.27mm.
+        if (narrowSatin == NarrowSatin.Experiment.ON) {
+            val block = toMm.transform(UnaryUnionOp.union(footprints)).buffer(SatinCoverage.allowedDistanceMm)
+            fun fix(list: MutableList<StitchGroup>) {
+                for (k in 0 until list.size - 1) {
+                    val a = list[k]; val b = list[k + 1]
+                    if (a.trimAfter || a.color != b.color) continue
+                    val p = a.stitches.lastOrNull() ?: continue; val q = b.stitches.firstOrNull() ?: continue
+                    val d = kotlin.math.hypot(p.x - q.x, p.y - q.y)
+                    if (d < Units.mmToPixels(0.1) || d >= Units.mmToPixels(3.0)) continue
+                    val line = factory.createLineString(arrayOf(Coordinate(Units.pixelsToMm(p.x), Units.pixelsToMm(p.y)), Coordinate(Units.pixelsToMm(q.x), Units.pixelsToMm(q.y))))
+                    if (!block.covers(line)) list[k] = a.copy(trimAfter = true)
+                }
+            }
+            fix(groups); if (captureRegions) fix(ownedGroups)
         }
         // Same finishing as Ink/Stitch lettering: locks at thread boundaries, no zero-length motions.
         val owners = mutableListOf<String?>()

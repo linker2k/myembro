@@ -37,8 +37,9 @@ import kotlin.math.hypot
  * 3. Ink/Stitch fill_to_satin (port, [FillToSatin]) cuts the outline into satin sections at those rungs;
  *    Ink/Stitch auto-satin routes them. A component is kept as satin only if no needle segment leaves
  *    the component by more than [SatinCoverage.allowedDistanceMm]; otherwise it stays tatami.
- * 4. Same-colour moves between the tatami and the satins are sewn as a straight running travel when the
- *    straight line stays inside the piece (no jump, no trim, no lock), else left to the normal jump.
+ * 4. Moves between the tatami and the satins (user rule 2026-11-12: only a new line exposed outside the block is
+ *    forbidden): a running travel that stays inside the piece (straight, or along the centerline graph), else a jump
+ *    with a trim on the previous group (hand cut).
  */
 object NarrowSatin {
     enum class Experiment { OFF, ON }
@@ -47,7 +48,7 @@ object NarrowSatin {
     const val OPEN_RADIUS_MM = StitchTypeRule.SATIN_MAX_MM / 2
     /** Rung pitch along the centerline. Unverified (미확인): new value, to be swept. */
     const val RUNG_PITCH_MM = 0.8
-    /** Ink/Stitch running_stitch_length default (2.5mm) and tolerance default (0.2mm) for travel. */
+    /** Ink/Stitch running_stitch_length default (2.5mm) and tolerance default (0.2mm) for travel inside a block. */
     private const val TRAVEL_MM = 2.5
     private const val TRAVEL_TOLERANCE_MM = 0.2
     private const val PIXEL_MM = RegionSatin.PIXEL_MM
@@ -59,7 +60,7 @@ object NarrowSatin {
     private val factory = GeometryFactory()
 
     /** Any geometry failure (JTS robustness) means no split: the piece stays as main sews it. */
-    fun split(pieceMm: Polygon, thread: EmbThread): Split? = runCatching { splitOrThrow(pieceMm, thread) }
+    fun split(pieceMm: Polygon, thread: EmbThread): Split? = runCatching { entry = null; splitOrThrow(pieceMm, thread) }
         .onFailure { if (it is InterruptedException || it is java.util.concurrent.CancellationException) throw it }.getOrNull()
 
     private fun splitOrThrow(pieceMm: Polygon, thread: EmbThread): Split? {
@@ -73,7 +74,8 @@ object NarrowSatin {
             (0 until narrow.numGeometries).map(narrow::getGeometryN).filterIsInstance<Polygon>().filter { it.area > 1 }.map { StitchTypeRule.widths(it, 1.0).let { w -> "%.1f/%.1f/%.1f".format(w.maxMm, w.medianMm, w.centerlineMm) } }) }
         if (candidates.isEmpty()) return null
         var rejected = 0
-        val satins = candidates.mapNotNull { c -> satin(c, thread)?.let { Satin(c, it) } ?: run { rejected++; null } }
+        val satins = candidates.flatMap { c -> satin(c, thread)?.let { listOf(Satin(c, it)) }
+            ?: (if (perColumn) columnsSatin(c, thread) else emptyList()).ifEmpty { rejected++; emptyList() } }
         if (satins.isEmpty()) return Split(pieceMm, emptyList(), rejected)
         val wide = pieceMm.difference(factory.buildGeometry(satins.map { it.regionMm }).union())
         return Split(wide, satins, rejected)
@@ -142,7 +144,7 @@ object NarrowSatin {
     private var current = ""
     private inline fun dbg(m: () -> String) { if (debug) println("NS $current " + m()) }
     /** A whole piece (mm) as variable-width satin; null when it cannot be built inside the piece. */
-    fun whole(pieceMm: Geometry, thread: EmbThread): List<StitchGroup>? = runCatching { (pieceMm as? Polygon)?.let { satin(it, thread) } }
+    fun whole(pieceMm: Geometry, thread: EmbThread, previous: Stitch? = null): List<StitchGroup>? = runCatching { entry = previous; (pieceMm as? Polygon)?.let { satin(it, thread) } }
         .onFailure { if (it is InterruptedException || it is java.util.concurrent.CancellationException) throw it }.getOrNull()
 
     /** Stage 2 switch inside the experiment: fork pieces split into columns like font Y/V glyphs. */
@@ -232,19 +234,103 @@ object NarrowSatin {
             lastSections = sections.toList()
         }
         val median = StitchTypeRule.medianWidth(regionMm)
-        val routed = runCatching { AutoSatin.route(sections, thread, SatinUnderlayPolicy.withDefault(SatinParameters(), median)) }.getOrNull() ?: return null
-        dbg { "fork chains=${chains.size} sections=${sections.size} jumpEdges=${routed.jumpEdges} discarded=${routed.discardedSatins}" }
-        if (routed.discardedSatins != 0 || routed.groups.isEmpty()) return null
-        // Priority 1 (user): no extra same-colour jump. Tatami travels inside its piece, so satin must too: each
-        // move between routed groups becomes a straight running travel inside the piece, else the piece stays tatami.
+        for (routed in routings(sections, thread, SatinUnderlayPolicy.withDefault(SatinParameters(), median))) {
+            dbg { "fork chains=${chains.size} sections=${sections.size} jumpEdges=${routed.jumpEdges}" }
+            chainsForTravel = chains
+            joinRouted(regionMm, routed)?.let { j -> checked(regionMm, j)?.let { return it } }
+        }
+        return null
+    }
+
+    private fun joinRouted(regionMm: Polygon, routed: AutoSatin.Result): List<StitchGroup>? {
+        // User rule (2026-11-12): only a new line exposed outside the block is forbidden. A move between groups is a running
+        // travel inside the piece (straight or along the centerline graph); otherwise the previous group trims (jump +
+        // hand cut), so no short move is sewn across empty space. Old rule ([allowJumps] false): tatami.
         val joined = ArrayList<StitchGroup>()
         for (g in routed.groups) {
-            if (g.stitches.any { it.jump }) { dbg { "fork jump inside group" }; return null }
+            if (g.stitches.any { it.jump }) {
+                if (!allowJumps) { dbg { "fork jump inside group" }; jumpRuleHit = true; return null }
+                usedJump = true
+            }
             val from = joined.lastOrNull()?.stitches?.lastOrNull()
-            joined += (if (from == null) listOf(g) else travelOrNull(regionMm, from, listOf(g), chains) ?: run { dbg { "fork travel leaves piece" }; return null })
+            if (from == null) { joined += g; continue }
+            val moved = travelOrNull(regionMm, from, listOf(g), chainsForTravel)
+            if (moved != null) { joined += moved; continue }
+            if (!allowJumps) { dbg { "fork move leaves piece" }; jumpRuleHit = true; return null }
+            joined[joined.lastIndex] = joined.last().copy(trimAfter = true); usedJump = true
+            joined += g
         }
         return joined
     }
+
+    /** Stage B (user, 2026-11-12: fewer jumps without new stitches): piece order and satin entry/direction. */
+    @Volatile var optimizeOrder: Boolean = System.getenv("SATIN_ALT_ORDER") == "1"
+    /** Last stitch before the piece being built (px), for the entry choice; null = no preference. */
+    @Volatile var entry: Stitch? = null
+
+    /**
+     * Auto-satin routings of the same sections, best entry first. Stage A: the sections as given. Stage B: also reversed
+     * section order and reversed rails (sewing direction), sorted by distance from [entry] to the first stitch. Only
+     * order/direction change; every stitch still comes from the Ink/Stitch satin and auto-satin ports.
+     */
+    private fun routings(sections: List<StrokeToSatin.Section>, thread: EmbThread, params: SatinParameters): List<AutoSatin.Result> {
+        fun rev(x: StrokeToSatin.Section) = StrokeToSatin.Section(x.left.reversed(), x.right.reversed(), x.rungs)
+        val from = entry
+        val candidates = if (!optimizeOrder || from == null) listOf(sections)
+            else listOf(sections, sections.reversed(), sections.map(::rev), sections.reversed().map(::rev))
+        val routed = candidates.mapNotNull { c -> runCatching { AutoSatin.route(c, thread, params) }.getOrNull()
+            ?.takeIf { it.discardedSatins == 0 && it.groups.any { g -> g.stitches.isNotEmpty() } } }
+        if (from == null) return routed
+        return routed.sortedBy { r -> r.groups.first { it.stitches.isNotEmpty() }.stitches.first().let { hypot(it.x - from.x, it.y - from.y) } }
+    }
+
+    private var chainsForTravel: List<List<Coordinate>> = emptyList()
+
+    /** SATIN_ALT_COLS=1 (split path only): when a forked candidate fails as a whole, accept its columns one by one. */
+    @Volatile var perColumn: Boolean = System.getenv("SATIN_ALT_COLS") == "1"
+
+    /**
+     * Each fork column of [regionMm] on its own: rungs, fill_to_satin, auto-satin, and the same checks (zero outside,
+     * zero uncovered, band test) against that column. Passing columns become separate satins; the rest stays in the
+     * piece's tatami remainder. Rung phase ½, forward centerline only.
+     */
+    private fun columnsSatin(regionMm: Polygon, thread: EmbThread): List<Satin> {
+        val lines = centerlines(regionMm); if (lines.size < 2) return emptyList()
+        val chains = chains(lines)
+        val cols = runCatching { columns(regionMm, chains) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<Satin>()
+        for ((k, col) in cols.withIndex()) {
+            val poly = (0 until col.numGeometries).map(col::getGeometryN).filterIsInstance<Polygon>().maxByOrNull { it.area } ?: continue
+            if (StitchTypeRule.classify(poly, 1.0) != StitchTypeRule.Type.SATIN) continue
+            val rungs = rungs(poly, listOf(chains[k])); if (rungs.isEmpty()) continue
+            val made = runCatching { FillToSatin.convert(toPx(poly) as Polygon, rungs.map { r -> r.coordinates.map { px(it.x, it.y) } }) }
+                .getOrNull()?.takeIf { it.isNotEmpty() } ?: continue
+            val sections = made.map { x -> StrokeToSatin.Section(x.left, x.right, x.rungs.map { it.first() to it.last() }) }
+            val worst = sections.mapNotNull { x -> SatinBand.summary(x.left, x.right, x.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) }
+            if (bandFilter && worst.any { it.normalP90 > BAND_NORMAL_P90 || it.ratioP90 > BAND_RATIO_P90 || it.turnP90 > BAND_TURN_P90 }) continue
+            val routed = runCatching { AutoSatin.route(sections, thread, SatinUnderlayPolicy.withDefault(SatinParameters(), StitchTypeRule.medianWidth(poly))) }
+                .getOrNull()?.takeIf { it.discardedSatins == 0 && it.groups.isNotEmpty() } ?: continue
+            chainsForTravel = listOf(chains[k])
+            val joined = joinRouted(poly, routed) ?: continue
+            checked(poly, joined)?.let { out += Satin(poly, it); Stats.columnsAccepted++ } ?: run { Stats.columnsRejected++ }
+        }
+        dbg { "per-column: ${out.size}/${cols.size} columns satin" }
+        return out
+    }
+
+    /** Band test (SATIN_ALT_BAND=1): a piece is satin only if every section passes. Limits = Ink/Stitch font columns'
+     * p99 of the per-column p90 (FontBandMeasure, docs/experiments/satin-alt/font-band.tsv); set after measuring. */
+    @Volatile var bandFilter: Boolean = System.getenv("SATIN_ALT_BAND") == "1"
+    // Ink/Stitch font satin columns with ≥ 20 rows (38212 columns, embroidery-fonts c7e3a05), p99 of the per-column p90
+    // (font-band.tsv). Short columns are excluded: fonts use them as deliberate corner/miter pieces (e.g. the corner of "L").
+    var BAND_NORMAL_P90 = 62.16
+    var BAND_RATIO_P90 = 7.39
+    var BAND_TURN_P90 = 41.85
+
+    /** false = the stage-3 rule (any needed jump inside a piece → tatami); measurement switch only. */
+    @Volatile var allowJumps: Boolean = System.getenv("SATIN_ALT_OLDJUMP") != "1"
+    private var jumpRuleHit = false
+    private var usedJump = false
 
     /**
      * Rung sampling variants, tried in order; the first that passes every guard wins (no guard is relaxed).
@@ -258,12 +344,25 @@ object NarrowSatin {
         if (debug) current = regionMm.centroid.let { "[%.1f,%.1f a=%.1f]".format(it.x, it.y, regionMm.area) }
         dbg { "satin entry widths=" + StitchTypeRule.widths(regionMm, 1.0).let { "max %.3f median %.3f centerline %.2f".format(it.maxMm, it.medianMm, it.centerlineMm) } }
         val traced = centerlines(regionMm).ifEmpty { dbg { "no centerline" }; return null }
+        jumpRuleHit = false
         for ((phase, reversed) in VARIANTS) {
+            usedJump = false
             val lines = if (reversed) traced.reversed().map { it.reversed() } else traced
             val made = if (forkSplit && lines.size >= 2) forked(regionMm, lines, thread, phase)?.let { checked(regionMm, it) }
                 else single(regionMm, lines, thread, phase)
-            if (made != null) { dbg { "variant phase=$phase reversed=$reversed" }; Stats.record(lastSections); return made }
+            if (made != null) {
+                val worst = lastSections.mapNotNull { SatinBand.summary(it.left, it.right,
+                    it.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) }
+                val band = worst.isEmpty() || worst.all { it.normalP90 <= BAND_NORMAL_P90 && it.ratioP90 <= BAND_RATIO_P90 && it.turnP90 <= BAND_TURN_P90 }
+                val c = regionMm.centroid
+                val joints = SatinBand.jointAngles(lastSections.map { Triple(it.left, it.right, it.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) })
+                Stats.bands += Stats.Band(c.x, c.y, regionMm.area, worst.maxOfOrNull { it.normalP90 } ?: 0.0, worst.maxOfOrNull { it.ratioP90 } ?: 0.0,
+                    worst.maxOfOrNull { it.turnP90 } ?: 0.0, bandFilter && !band, "on", joints.maxOrNull() ?: 0.0, joints.size)
+                if (bandFilter && !band) { dbg { "not a band: $worst" }; continue }
+                dbg { "variant phase=$phase reversed=$reversed" }; Stats.record(lastSections); if (usedJump) Stats.jumpKeptPieces++; return made
+            }
         }
+        if (jumpRuleHit) { Stats.jumpRuleTatami++; dbg { "TATAMI by jump rule" } }
         return null
     }
 
@@ -277,10 +376,14 @@ object NarrowSatin {
         val asStroke = sections.map { s -> StrokeToSatin.Section(s.left, s.right, s.rungs.map { it.first() to it.last() }) }
         lastSections = asStroke
         val median = StitchTypeRule.medianWidth(regionMm)
-        val routed = runCatching { AutoSatin.route(asStroke, thread, SatinUnderlayPolicy.withDefault(SatinParameters(), median)) }.getOrNull()
-            ?: return null
-        if (routed.discardedSatins != 0 || routed.jumpEdges != 0 || routed.groups.isEmpty()) { dbg { "route discarded ${routed.discardedSatins} jumps ${routed.jumpEdges}" }; return null }
-        return checked(regionMm, routed.groups)
+        for (routed in routings(asStroke, thread, SatinUnderlayPolicy.withDefault(SatinParameters(), median))) {
+            if (routed.jumpEdges != 0) {
+                if (!allowJumps) { dbg { "route jumps ${routed.jumpEdges}" }; jumpRuleHit = true; continue }
+                usedJump = true
+            }
+            checked(regionMm, routed.groups)?.let { return it }
+        }
+        return null
     }
 
     /** Zero needle length outside the piece and main's satin rule (StitchTypeRule.generateRegion): no uncovered area. */
@@ -364,6 +467,12 @@ object NarrowSatin {
         return out.reversed()
     }
 
+    /** True when the straight move between two stitches (px) stays inside [pieceMm] (or is shorter than 0.1mm). */
+    fun insideMove(pieceMm: Geometry, from: Stitch, to: Stitch): Boolean {
+        val a = Coordinate(Units.pixelsToMm(from.x), Units.pixelsToMm(from.y)); val b = Coordinate(Units.pixelsToMm(to.x), Units.pixelsToMm(to.y))
+        return a.distance(b) < 0.1 || pieceMm.buffer(1e-6).covers(factory.createLineString(arrayOf(a, b)))
+    }
+
     /** Same-colour jumps of a finished pattern as (from, to) in its own 0.1mm coordinates ÷ 10 = mm. A move after a
      * trim or colour change is not counted (new thread); a JUMP run followed by a stitch in the same thread is one jump. */
     fun sameColorJumps(p: io.github.linker2k.myembro.engine.model.EmbPattern): List<Pair<Coordinate, Coordinate>> {
@@ -431,7 +540,20 @@ object NarrowSatin {
         const val ADJACENT_MM = 1.0 // measurement-only adjacency; unverified (미확인)
         val angles = java.util.Collections.synchronizedList(mutableListOf<Double>())
         @Volatile var mixedPieces = 0
-        fun reset() { angles.clear(); mixedPieces = 0 }
+        /** Pieces left tatami because a variant needed a jump (old rule), pieces kept satin with a jump (new rule),
+         * split pieces undone by the old split rule (move leaves the piece or several tatami remainders), split pieces kept with jumps. */
+        @Volatile var jumpRuleTatami = 0
+        @Volatile var jumpKeptPieces = 0
+        @Volatile var splitUndone = 0
+        @Volatile var splitWithJumps = 0
+        @Volatile var columnsAccepted = 0
+        @Volatile var columnsRejected = 0
+        /** Per accepted (or band-rejected) piece: centroid mm, area mm², worst section band summary, rejected flag. */
+        data class Band(val x: Double, val y: Double, val area: Double, val normalP90: Double, val ratioP90: Double, val turnP90: Double, val rejected: Boolean, val source: String = "on", val jointMax: Double = 0.0, val joints: Int = 0)
+        /** SATIN_ALT_BANDLOG=1: also record main's RegionSatin (constant width) attempts, source "off"; measurement only. */
+        val logOff: Boolean = System.getenv("SATIN_ALT_BANDLOG") == "1"
+        val bands = java.util.Collections.synchronizedList(mutableListOf<Band>())
+        fun reset() { angles.clear(); bands.clear(); mixedPieces = 0; jumpRuleTatami = 0; jumpKeptPieces = 0; splitUndone = 0; splitWithJumps = 0 }
         fun record(sections: List<StrokeToSatin.Section>) {
             if (sections.size < 2) return
             val rows = sections.map { s ->

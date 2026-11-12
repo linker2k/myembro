@@ -389,3 +389,13 @@ tasks.register("satinAltClasspath") {
     dependsOn(tasks.named("testClasses"))
     doLast { file(providers.gradleProperty("satinAltClasspath").get()).writeText(sourceSets.test.get().runtimeClasspath.asPath) }
 }
+
+// exp/satin-alt basis: SatinBand over Ink/Stitch font satin columns (args: <fonts/src> <out.tsv>).
+tasks.register<JavaExec>("fontBandMeasure") {
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.linker2k.myembro.engine.inkstitch.svg.FontBandMeasure")
+    workingDir = rootProject.projectDir
+    maxHeapSize = "3g"
+    args((providers.gradleProperty("measureArgs").orElse("").get()).split(' '))
+}

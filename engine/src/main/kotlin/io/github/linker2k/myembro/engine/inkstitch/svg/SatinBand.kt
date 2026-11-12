@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// exp/satin-alt: is a satin a band? Same measure for Ink/Stitch font columns (basis) and our generated sections.
+package io.github.linker2k.myembro.engine.inkstitch.svg
+
+import io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn
+import io.github.linker2k.myembro.engine.inkstitch.elements.SatinParameters
+import io.github.linker2k.myembro.engine.inkstitch.utils.Point
+import org.locationtech.jts.geom.Coordinate
+import org.locationtech.jts.geom.GeometryFactory
+import org.locationtech.jts.geom.LineString
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+
+/**
+ * Per satin column (rails in px, as SatinColumn reads them), over the stitch rows SatinColumn itself places
+ * (`routingPairs`, upstream rail pairing at zigzag spacing):
+ * - normalDeg: angle between a row and the rail's normal at its two ends (mean), 0 = perpendicular row;
+ * - ratio: row length ÷ column width at the row's middle (2 × distance to the nearer rail), 1 = straight across;
+ * - turnDegPerMm: row direction change between neighbouring rows ÷ distance between their middles (fan = large).
+ * Column summary = p90 of each. A band has small values everywhere; a fan/radial fill has large ones.
+ */
+object SatinBand {
+    data class Summary(val rows: Int, val normalP90: Double, val ratioP90: Double, val turnP90: Double)
+    private val f = GeometryFactory()
+
+    private fun line(p: List<Point>): LineString = f.createLineString(p.map { Coordinate(Units.pixelsToMm(it.x), Units.pixelsToMm(it.y)) }.toTypedArray())
+    private fun undirected(a: Double, b: Double): Double { var d = Math.toDegrees(abs(a - b)) % 180.0; if (d > 90) d = 180 - d; return d }
+    private fun tangentAt(l: LineString, c: Coordinate): Double {
+        val idx = org.locationtech.jts.linearref.LengthIndexedLine(l)
+        val t = idx.project(c)
+        val a = idx.extractPoint((t - 0.1).coerceAtLeast(0.0)); val b = idx.extractPoint((t + 0.1).coerceAtMost(l.length))
+        return atan2(b.y - a.y, b.x - a.x)
+    }
+    private fun p90(v: List<Double>) = if (v.isEmpty()) 0.0 else v.sorted()[((v.size - 1) * 0.9).toInt()]
+
+    fun summary(left: List<Point>, right: List<Point>, rungs: List<SatinColumn.Rung> = emptyList()): Summary? {
+        if (left.size < 2 || right.size < 2) return null
+        val pairs = runCatching { SatinColumn.routingPairs(left, right, SatinParameters(), rungs) }.getOrNull() ?: return null
+        if (pairs.size < 3) return null
+        val l = line(left); val r = line(right)
+        val normals = ArrayList<Double>(); val ratios = ArrayList<Double>(); val turns = ArrayList<Double>()
+        var prevDir: Double? = null; var prevMid: Coordinate? = null
+        for ((a, b) in pairs) {
+            val ca = Coordinate(Units.pixelsToMm(a.x), Units.pixelsToMm(a.y)); val cb = Coordinate(Units.pixelsToMm(b.x), Units.pixelsToMm(b.y))
+            val len = ca.distance(cb); if (len < 0.05) continue
+            val dir = atan2(cb.y - ca.y, cb.x - ca.x)
+            normals += (undirected(dir, tangentAt(l, ca) + Math.PI / 2) + undirected(dir, tangentAt(r, cb) + Math.PI / 2)) / 2
+            val mid = Coordinate((ca.x + cb.x) / 2, (ca.y + cb.y) / 2); val pm = f.createPoint(mid)
+            val width = 2 * minOf(l.distance(pm), r.distance(pm))
+            if (width > 0.05) ratios += len / width
+            if (prevDir != null && prevMid != null) { val d = prevMid.distance(mid); if (d > 0.05) turns += undirected(dir, prevDir) / d }
+            prevDir = dir; prevMid = mid
+        }
+        if (normals.isEmpty()) return null
+        return Summary(normals.size, p90(normals), p90(ratios), p90(turns))
+    }
+
+    /**
+     * Joint metric: for every pair of columns, the angle (0–90°) between their closest stitch rows when the rows' middles
+     * are within [adjacentMm] (the same rule as NarrowSatin.Stats.record). Columns = (left, right, rungs) in px.
+     */
+    fun jointAngles(columns: List<Triple<List<Point>, List<Point>, List<SatinColumn.Rung>>>, adjacentMm: Double = 1.0): List<Double> {
+        val rows = columns.map { (l, r, g) -> runCatching { SatinColumn.routingPairs(l, r, SatinParameters(), g) }.getOrDefault(emptyList()) }
+        val limit = Units.mmToPixels(adjacentMm); val out = ArrayList<Double>()
+        for (i in rows.indices) for (j in i + 1 until rows.size) {
+            var best = Double.POSITIVE_INFINITY; var angle = 0.0
+            for ((a1, b1) in rows[i]) for ((a2, b2) in rows[j]) {
+                val d = hypot((a1.x + b1.x - a2.x - b2.x) / 2, (a1.y + b1.y - a2.y - b2.y) / 2)
+                if (d < best) { best = d; angle = undirected(atan2(b1.y - a1.y, b1.x - a1.x), atan2(b2.y - a2.y, b2.x - a2.x)) }
+            }
+            if (best <= limit) out += angle
+        }
+        return out
+    }
+}

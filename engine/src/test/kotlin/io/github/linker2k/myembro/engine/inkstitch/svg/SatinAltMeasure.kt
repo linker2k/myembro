@@ -89,7 +89,7 @@ object SatinAltMeasure {
             else -> {}
         }
         val footprint = UnaryUnionOp.union(result.parts.filter { it.paths.isNotEmpty() }.map {
-            PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry })
+            PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }).let { g -> UnaryUnionOp.union((0 until g.numGeometries).map(g::getGeometryN).filter { it is org.locationtech.jts.geom.Polygonal }) ?: factory.createPolygon() }
         val lines = needleLines(p)
         val thread = threadArea(lines)
         val outside = diff(thread, footprint.buffer(THREAD_HALF_MM)).area // beyond the edge stitch's own half-width
@@ -256,6 +256,32 @@ object SatinAltMeasure {
                 png(PesReader.read(File(args[1], "$id-${m.name}.pes").readBytes()), File(args[1], "$id-${m.name}.png"))
             return
         }
+        if (args[0] == "bandcheck") { // bandcheck <svg-dir> <out> <ids>: band summaries per satin piece, OFF and ON
+            val out = File(args[2]).apply { mkdirs() }
+            for (key in args[3].split(',')) {
+                val done = File(out, "$key.band.json"); if (done.isFile) continue
+                val c = loadCase(File(args[1]), key)
+                val row = buildJsonObject {
+                    put("id", key)
+                    for (mode in NarrowSatin.Experiment.entries) {
+                        NarrowSatin.Stats.reset()
+                        val r = VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = mode)
+                        // Which recorded OFF attempts ended as satin: parts with SATIN whose centroid matches.
+                        val satinCentroids = r.parts.filter { it.method == StitchTypeRule.Type.SATIN && it.paths.isNotEmpty() }
+                            .map { PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }.filter { !it.isEmpty }.mapNotNull { it.centroid.coordinate }
+                        put(mode.name, JsonArray(NarrowSatin.Stats.bands.map { b -> buildJsonObject {
+                            put("x", "%.2f".format(b.x).toDouble()); put("y", "%.2f".format(b.y).toDouble()); put("area", "%.2f".format(b.area).toDouble())
+                            put("normal_p90", "%.2f".format(b.normalP90).toDouble()); put("ratio_p90", "%.3f".format(b.ratioP90).toDouble())
+                            put("turn_p90", "%.2f".format(b.turnP90).toDouble()); put("rejected", b.rejected); put("source", b.source)
+                            put("joint_max", "%.1f".format(b.jointMax).toDouble()); put("joints", b.joints)
+                            put("sewn", satinCentroids.any { it.distance(org.locationtech.jts.geom.Coordinate(b.x, b.y)) < 0.3 })
+                        } }))
+                    }
+                }
+                done.writeText(row.toString() + "\n"); println("BAND $key"); System.out.flush()
+            }
+            return
+        }
         if (args[0] == "jumpcheck") { jumpCheck(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "travelcheck") { travelCheck(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "offcheck") { offCheck(File(args[1]), args[2].split(','), args.getOrNull(3)?.let(::File)); return }
@@ -286,14 +312,24 @@ object SatinAltMeasure {
                     // SATIN_ALT_GUARD=1: ON through NarrowSatin.renderGuarded (shapes that add jumps stay OFF).
                     val guard = System.getenv("SATIN_ALT_GUARD") == "1" && mode == NarrowSatin.Experiment.ON
                     var shapesOn: Set<Int>? = null
+                    NarrowSatin.Stats.reset()
                     val r = if (guard) NarrowSatin.renderGuarded({ shapes, m -> VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = m, narrowShapes = shapes) }, art.shapes.size)
                         .also { shapesOn = it.second }.first
                         else VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = mode)
                     val ms = (System.nanoTime() - t0) / 1_000_000
+                    val st = NarrowSatin.Stats
+                    val ruleCounts = mapOf("jump_rule_tatami" to st.jumpRuleTatami, "jump_kept_pieces" to st.jumpKeptPieces,
+                        "split_undone" to st.splitUndone, "split_with_jumps" to st.splitWithJumps, "mixed_pieces" to st.mixedPieces)
                     val c = VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = if (guard && shapesOn!!.isEmpty()) NarrowSatin.Experiment.OFF else mode,
                         narrowShapes = shapesOn, captureRegions = true)
                     val m = metrics(r, c, hoop)
-                    put(mode.name, JsonObject(m + ("render_ms" to JsonPrimitive(ms))))
+                    // Needle-down length beyond the block (source footprint + SatinCoverage tolerance 0.27mm).
+                    val allowed = VectorArt.footprintMm(art, width).buffer(SatinCoverage.allowedDistanceMm)
+                    var outsideLen = 0.0
+                    for (ch in needleLines(r.pattern).chunked(2000)) outsideLen += diff(factory.createMultiLineString(ch.toTypedArray()), allowed).length
+                    val strict = NarrowSatin.sameColorJumps(r.pattern).size
+                    put(mode.name, JsonObject(m + ("render_ms" to JsonPrimitive(ms)) + ruleCounts.mapValues { JsonPrimitive(it.value) } +
+                        ("travel_outside_mm" to JsonPrimitive("%.2f".format(outsideLen).toDouble())) + ("strict_jumps" to JsonPrimitive(strict))))
                     val pes = PesWriter.write(PesWriter.prepareForOutput(r.pattern), PesWriteSettings(hoop = HoopSpec.H130x180))
                     File(out, "$key-${mode.name}.pes").writeBytes(pes)
                     if (System.getenv("SATIN_ALT_PNG") != "0") png(PesReader.read(pes), File(out, "$key-${mode.name}.png"))
