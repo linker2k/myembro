@@ -512,6 +512,27 @@ Diagnosis of the 126-sample SIMPLE run (`diagnose` mode, logs in `diag-simple/`,
    else both main's way; (b) mirror-invariant width sampling in `StitchTypeRule.medianWidth` (main rule, needs its own
    decision).
 
+126 samples with the SIMPLE guards (`run126s3` at f32f60cf, `SATIN_ALT_SIMPLE=1 SATIN_ALT_SIMPLEGUARD=1`;
+`results-126-simple-v2.json`; PES/JSON in `~/myembro-private/reports/satin-alt-run126-simple-v2/`):
+
+| metric (126 designs) | OFF | SIMPLE v2 | designs changed | higher | lower |
+|---|---|---|---|---|---|
+| satin mm² | 55038.8 | 85330.8 | 81 | 79 | 2 |
+| sewn satin pieces not a band (accepted, one per piece) | 19 | 0 | 9 | 0 | 9 |
+| gap (uncovered) mm² | 1460.34 | 1458.77 | 39 | 18 | 21 |
+| thread outside mm² | 1074.98 | 1010.95 | 33 | 4 | 29 |
+| travel outside the block mm | 110.68 | 86.04 | 17 | 0 | 17 |
+| travel uncovered mm | 12983.98 | 11399.31 | 79 | **1** | 78 |
+| same-colour jumps (strict) | 2717 | 2897 (+180) | 47 | 47 | 0 |
+| mirror pairs same / pairs | 236 / 237 | **236 / 237** | 0 | 0 | 0 |
+| designs with a 0.5mm cell ≥ 16 | 13 | 11 | | | |
+| blockers | 0 | 0 | 0 | | |
+
+Mirror back to OFF in every design (no design below OFF). Travel uncovered above OFF only in 72-eye-amulet (34.06 → 34.16mm,
++0.10: the same 187 fill-travel segments, partly covered differently, so the "newly uncovered segment" guard does not
+trigger). Jumps: mean 21.56 → 22.99, largest increase +14 (c25-botanical-fern-flat 70 → 84). Guards cost satin 86856 →
+85331mm² (−1.8%) against the unguarded SIMPLE run. The SIMPLE "not a band" count is now correct (0; harness fix).
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output
