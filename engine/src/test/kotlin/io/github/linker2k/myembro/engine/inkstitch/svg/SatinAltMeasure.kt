@@ -428,7 +428,11 @@ object SatinAltMeasure {
                     val guard = System.getenv("SATIN_ALT_GUARD") == "1" && mode == NarrowSatin.Experiment.ON
                     var shapesOn: Set<Int>? = null
                     NarrowSatin.Stats.reset()
-                    val r = if (guard) NarrowSatin.renderGuarded({ shapes, m -> VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = m, narrowShapes = shapes) }, art.shapes.size)
+                    val simpleGuard = System.getenv("SATIN_ALT_SIMPLEGUARD") == "1" && mode == NarrowSatin.Experiment.ON
+                    var denied: Set<String> = emptySet()
+                    val r = if (simpleGuard) NarrowSatin.renderSimple { m, deny -> NarrowSatin.Stats.reset(); denied = deny.toSet()
+                            VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = m, narrowDeny = deny) }
+                        else if (guard) NarrowSatin.renderGuarded({ shapes, m -> VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = m, narrowShapes = shapes) }, art.shapes.size)
                         .also { shapesOn = it.second }.first
                         else VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = mode)
                     val ms = (System.nanoTime() - t0) / 1_000_000
@@ -444,7 +448,7 @@ object SatinAltMeasure {
                     val ruleCounts = mapOf("jump_rule_tatami" to st.jumpRuleTatami, "jump_kept_pieces" to st.jumpKeptPieces,
                         "split_undone" to st.splitUndone, "split_with_jumps" to st.splitWithJumps, "mixed_pieces" to st.mixedPieces)
                     val c = VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = if (guard && shapesOn!!.isEmpty()) NarrowSatin.Experiment.OFF else mode,
-                        narrowShapes = shapesOn, captureRegions = true)
+                        narrowShapes = shapesOn, captureRegions = true, narrowDeny = denied)
                     val m = metrics(r, c, hoop)
                     // Needle-down length beyond the block (source footprint + SatinCoverage tolerance 0.27mm).
                     val allowed = VectorArt.footprintMm(art, width).buffer(SatinCoverage.allowedDistanceMm)

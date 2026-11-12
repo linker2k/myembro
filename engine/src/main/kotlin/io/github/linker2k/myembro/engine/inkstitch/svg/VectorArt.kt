@@ -264,7 +264,8 @@ object VectorArt {
         regionOverride: ((RegionInput) -> StitchTypeRule.RegionStitches?)? = null,
         captureRegions: Boolean = false, hoop: io.github.linker2k.myembro.engine.edit.HoopSpec = io.github.linker2k.myembro.engine.edit.HoopSpec.H100,
         myThreads: MyThreads = art.myThreads, narrowSatin: NarrowSatin.Experiment = NarrowSatin.Experiment.OFF,
-        /** ON only for these shape indices (null = all); used by [NarrowSatin.renderGuarded]. */ narrowShapes: Set<Int>? = null): Result {
+        /** ON only for these shape indices (null = all); used by [NarrowSatin.renderGuarded]. */ narrowShapes: Set<Int>? = null,
+        /** Pieces (NarrowSatin.pieceKey) kept on main's path; used by [NarrowSatin.renderSimple]. */ narrowDeny: Set<String> = emptySet()): Result {
         require(widthMm.isFinite() && widthMm > 0)
         val fills = art.shapes.map { shape -> shape.fill?.let { fillGeometry(shape) } }
         val strokes = art.shapes.map { shape -> shape.stroke?.let { strokeGeometry(shape) } }
@@ -415,7 +416,7 @@ object VectorArt {
                     }
                 }
                 emit(index, role, piece, thread, w, rgb, type, satin = {
-                    (if (narrowSatin == NarrowSatin.Experiment.ON && (narrowShapes == null || index in narrowShapes)) NarrowSatin.whole(toMm.transform(piece), thread, previous()) else null)
+                    (if (narrowSatin == NarrowSatin.Experiment.ON && (narrowShapes == null || index in narrowShapes) && NarrowSatin.pieceKey(toMm.transform(piece)) !in narrowDeny) NarrowSatin.whole(toMm.transform(piece), thread, previous()) else null)
                         ?: RegionSatin.groups(toMm.transform(piece), { x, y -> Point(Units.mmToPixels(x), Units.mmToPixels(y)) }, thread).orEmpty()
                 }, retainedSmall=previousType==StitchTypeRule.Type.RUNNING)
             }

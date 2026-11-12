@@ -25,6 +25,7 @@ import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.abs
 
 /**
  * Splits one fill piece (mm) into a wide part (tatami) and narrow parts (variable-width satin).
@@ -749,6 +750,74 @@ object NarrowSatin {
         }
         val on = render(shapes, Experiment.ON)
         return if (sameColorJumps(on.pattern).size <= offTotal) on to shapes else off to emptySet()
+    }
+
+    /** Stable id of a piece across renders of the same art: centroid and area in render mm. */
+    fun pieceKey(pieceMm: Geometry): String = pieceMm.centroid.let { "%.2f,%.2f,%.1f".format(it.x, it.y, pieceMm.area) }
+
+    /** Fill-travel segments (Ink/Stitch "travel" tag) of a group list that are not covered by later same-colour needle
+     * segments (SatinCoverage 0.27mm); key = rounded endpoints, value = (segment in mm, thread colour). */
+    fun uncoveredFillTravel(groups: List<StitchGroup>): Map<String, Pair<LineString, Int?>> {
+        fun mm(x: Stitch) = Coordinate(Units.pixelsToMm(x.x), Units.pixelsToMm(x.y))
+        data class Seg(val gi: Int, val si: Int, val line: LineString)
+        val tree = org.locationtech.jts.index.strtree.STRtree(); val travel = ArrayList<Seg>()
+        groups.forEachIndexed { gi, g -> g.stitches.zipWithNext().forEachIndexed { si, (x, y) -> if (!y.jump) {
+            val l = factory.createLineString(arrayOf(mm(x), mm(y))); tree.insert(l.envelopeInternal, Seg(gi, si, l)); if ("travel" in y.tags) travel += Seg(gi, si, l) } } }
+        val out = LinkedHashMap<String, Pair<LineString, Int?>>()
+        for (t in travel) {
+            val env = org.locationtech.jts.geom.Envelope(t.line.envelopeInternal).apply { expandBy(SatinCoverage.allowedDistanceMm) }
+            @Suppress("UNCHECKED_CAST")
+            val later = (tree.query(env) as List<Seg>).filter { (it.gi > t.gi || (it.gi == t.gi && it.si > t.si)) && groups[it.gi].color == groups[t.gi].color }.map { it.line }
+            val covered = later.isNotEmpty() && factory.createMultiLineString(later.toTypedArray()).buffer(SatinCoverage.allowedDistanceMm).covers(t.line)
+            if (!covered) {
+                val a = t.line.getCoordinateN(0); val b = t.line.getCoordinateN(1)
+                out["%.1f,%.1f,%.1f,%.1f".format(a.x, a.y, b.x, b.y)] = t.line to groups[t.gi].color?.color
+            }
+        }
+        return out
+    }
+
+    /**
+     * SIMPLE with design-level guards (manager decision 2026-11-13): (a) a mirror pair (centroids mirrored about x = 0
+     * within 0.5mm, areas within 5%, the harness's pair rule) is satin only if both members are; otherwise both stay on
+     * main's path. (b) a satin piece next to (≤ 0.27mm + 0.2mm thread half-width) same-colour fill travel that becomes
+     * uncovered compared with OFF stays on main's path. Re-render until no new piece is denied (≤ 4 rounds).
+     */
+    fun renderSimple(render: (Experiment, Set<String>) -> VectorArt.Result): VectorArt.Result {
+        val off = render(Experiment.OFF, emptySet())
+        val offUncovered = uncoveredFillTravel(lastGroups).keys
+        val deny = HashSet<String>()
+        var on = render(Experiment.ON, deny)
+        repeat(4) {
+            val accepted = Stats.pieceLog.map { it.split("\t") }.filter { it[3] == "accepted" }
+                .map { Triple(it[0].toDouble(), it[1].toDouble(), it[2].toDouble()) }
+            val satinParts = on.parts.filter { it.method == StitchTypeRule.Type.SATIN && it.paths.isNotEmpty() }
+                .map { it to io.github.linker2k.myembro.engine.geometry.PolygonRegion.fromPaths(it.paths, io.github.linker2k.myembro.engine.geometry.FillRule.EVEN_ODD).geometry }
+                .filter { !it.second.isEmpty }
+            val allParts = on.parts.filter { it.paths.isNotEmpty() }
+                .map { io.github.linker2k.myembro.engine.geometry.PolygonRegion.fromPaths(it.paths, io.github.linker2k.myembro.engine.geometry.FillRule.EVEN_ODD).geometry }
+                .filter { !it.isEmpty && it.area > 0 }.map { it.centroid.coordinate to it.area }
+            val newDeny = HashSet<String>()
+            for ((x, y, area) in accepted) {
+                val key = "%.2f,%.2f,%.1f".format(x, y, area)
+                // (a) mirror twin present but not our satin
+                val twin = allParts.filter { (c, a) -> hypot(c.x + x, c.y - y) < 0.5 && abs(a - area) < 0.05 * area }.minByOrNull { (c, _) -> hypot(c.x + x, c.y - y) }
+                if (twin != null && accepted.none { (x2, y2, a2) -> hypot(x2 - twin.first.x, y2 - twin.first.y) < 0.6 && abs(a2 - twin.second) < 0.05 * twin.second }) newDeny += key
+            }
+            // (b) newly uncovered fill travel next to a satin part of the same colour
+            val nowUncovered = uncoveredFillTravel(lastGroups)
+            for ((k, v) in nowUncovered) if (k !in offUncovered) {
+                val (seg, color) = v
+                for ((part, g) in satinParts) if (part.thread.color == color && g.distance(seg) <= SatinCoverage.allowedDistanceMm + 0.2) {
+                    val c = g.centroid
+                    accepted.filter { (x, y, _) -> hypot(x - c.x, y - c.y) < 0.6 }.forEach { (x, y, a) -> newDeny += "%.2f,%.2f,%.1f".format(x, y, a) }
+                }
+            }
+            if (!deny.addAll(newDeny)) return on
+            Stats.reset()
+            on = render(Experiment.ON, deny)
+        }
+        return on
     }
 
     private var lastSections: List<StrokeToSatin.Section> = emptyList()
