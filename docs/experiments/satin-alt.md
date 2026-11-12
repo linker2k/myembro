@@ -279,6 +279,17 @@ OFF 72.9 / ON 74.0 / ON+band 74.1. Blockers 0, travel outside ≤ OFF. Crops: `~
 (OFF / ON / ON+band; the radial red fill beside the body is gone, the wavy yellow band's corner fan still passes) and
 `satin-alt-band-tiger.png`. The c29 joint wedges are **not** caught: font Y/V joints have the same angles.
 
+All 126 samples (`bandcheck`, per-case files copied to `~/myembro-private/reports/satin-alt-run126/band/`), sewn satin
+pieces failing the font limits (piece area = source region area):
+
+| | satin pieces | not a band | area not a band / all | designs with any | failing by turn / ratio / normal |
+|---|---|---|---|---|---|
+| ON (stage-3 rules, no band test) | 1325 | 394 (29.7%) | 8600 / 52721 mm² | 91 | 382 / 8 / 57 |
+| OFF (main, constant-width RegionSatin) | 176 | 19 (10.8%) | 3053 / 49283 mm² | 9 | 19 / 0 / 1 |
+
+Most affected ON designs: c10-botanical-mushrooms 25, c01 tiger 23, c16-linocut-owl 20, c08-cabin-starry-badge 15,
+c20-surreal-fish-balloon 14, c25 13, c22 13, F13-horse-head 12.
+
 Tiger back stripes (OFF and ON tatami): the black stripes and the outline are one narrow network (split candidate 1244mm²,
 max 4.0mm, median 2.2mm, centerline 566mm) inside a 1320mm² piece; the fork split cuts it into ~79 columns and one
 column without rungs rejected the whole network (all-or-nothing). Per-column acceptance (`SATIN_ALT_COLS=1`, split path,
