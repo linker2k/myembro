@@ -14,7 +14,7 @@ import java.io.File
  */
 object FontBandMeasure {
     @JvmStatic fun main(args: Array<String>) {
-        val rows = mutableListOf("font\tglyph\trows\tnormal_p90\tratio_p90\tturn_p90\twidth_rate_p90\tend_w1\tend_w2\tturn_win5_max")
+        val rows = mutableListOf("font\tglyph\trows\tnormal_p90\tratio_p90\tturn_p90\twidth_rate_p90\tend_w1\tend_w2\tturn_win5_max\twidth_max\twidth_p90\tcurve_ratio_p10")
         val joints = mutableListOf("font\tglyph\tjoint_deg")
         fun len(p: List<io.github.linker2k.myembro.engine.geometry.Point>) = p.zipWithNext().sumOf { (a, b) -> a.distance(b) }
         for (dir in File(args[0]).listFiles()!!.filter { File(it, "font.json").isFile }.sortedBy { it.name }) {
@@ -28,7 +28,7 @@ object FontBandMeasure {
                 if (left.first().distance(right.last()) < left.first().distance(right.first())) right = right.reversed()
                 val rungs = sorted.drop(2).filter { it.size >= 2 }.map { SatinColumn.Rung(Point(it.first().x, it.first().y), Point(it.last().x, it.last().y)) }
                 val s = runCatching { SatinBand.summary(left, right, rungs) }.getOrNull() ?: continue
-                rows += listOf(dir.name, name, s.rows, "%.2f".format(s.normalP90), "%.3f".format(s.ratioP90), "%.2f".format(s.turnP90), "%.3f".format(s.widthRateP90), "%.3f".format(s.endWidths.first), "%.3f".format(s.endWidths.second), "%.2f".format(s.turnWin5Max)).joinToString("\t")
+                rows += listOf(dir.name, name, s.rows, "%.2f".format(s.normalP90), "%.3f".format(s.ratioP90), "%.2f".format(s.turnP90), "%.3f".format(s.widthRateP90), "%.3f".format(s.endWidths.first), "%.3f".format(s.endWidths.second), "%.2f".format(s.turnWin5Max), "%.2f".format(s.widthMax), "%.2f".format(s.widthP90), "%.2f".format(s.curveRatioP10.coerceAtMost(9999.0))).joinToString("\t")
                 cols += Triple(left, right, rungs)
                 }
                 if (cols.size >= 2) for (a in runCatching { SatinBand.jointAngles(cols) }.getOrDefault(emptyList()))

@@ -566,9 +566,11 @@ object NarrowSatin {
                 val c = regionMm.centroid
                 val joints = SatinBand.jointAngles(lastSections.map { Triple(it.left, it.right, it.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) })
                 Stats.bands += Stats.Band(c.x, c.y, regionMm.area, worst.maxOfOrNull { it.normalP90 } ?: 0.0, worst.maxOfOrNull { it.ratioP90 } ?: 0.0,
-                    worst.maxOfOrNull { it.turnP90 } ?: 0.0, bandFilter && !band, "on", joints.maxOrNull() ?: 0.0, joints.size, worst.maxOfOrNull { it.turnWin5Max } ?: 0.0)
+                    worst.maxOfOrNull { it.turnP90 } ?: 0.0, bandFilter && !band, "on", joints.maxOrNull() ?: 0.0, joints.size, worst.maxOfOrNull { it.turnWin5Max } ?: 0.0,
+                    worst.maxOfOrNull { it.widthMax } ?: 0.0, worst.maxOfOrNull { it.widthP90 } ?: 0.0, worst.minOfOrNull { it.curveRatioP10 } ?: Double.POSITIVE_INFINITY)
                 if (bandFilter && !band) { dbg { "not a band: $worst" }; continue }
-                dbg { "variant phase=$phase reversed=$reversed" }; Stats.record(lastSections); if (usedJump) Stats.jumpKeptPieces++; return made
+                dbg { "variant phase=$phase reversed=$reversed" }; Stats.record(lastSections); if (usedJump) Stats.jumpKeptPieces++
+                return made.map { g -> g.copy(stitches = g.stitches.map { st -> st.copy(tags = st.tags + "myembro.satin") }) }
             }
         }
         if (jumpRuleHit) { Stats.jumpRuleTatami++; dbg { "TATAMI by jump rule" } }
@@ -762,7 +764,8 @@ object NarrowSatin {
         val colLog = java.util.Collections.synchronizedList(mutableListOf<String>())
         @Volatile var columnsRejected = 0
         /** Per accepted (or band-rejected) piece: centroid mm, area mm², worst section band summary, rejected flag. */
-        data class Band(val x: Double, val y: Double, val area: Double, val normalP90: Double, val ratioP90: Double, val turnP90: Double, val rejected: Boolean, val source: String = "on", val jointMax: Double = 0.0, val joints: Int = 0, val turnWin5Max: Double = 0.0)
+        data class Band(val x: Double, val y: Double, val area: Double, val normalP90: Double, val ratioP90: Double, val turnP90: Double, val rejected: Boolean, val source: String = "on", val jointMax: Double = 0.0, val joints: Int = 0, val turnWin5Max: Double = 0.0,
+            val widthMax: Double = 0.0, val widthP90: Double = 0.0, val curveRatioP10: Double = Double.POSITIVE_INFINITY)
         /** SATIN_ALT_BANDLOG=1: also record main's RegionSatin (constant width) attempts, source "off"; measurement only. */
         val logOff: Boolean = System.getenv("SATIN_ALT_BANDLOG") == "1"
         val bands = java.util.Collections.synchronizedList(mutableListOf<Band>())

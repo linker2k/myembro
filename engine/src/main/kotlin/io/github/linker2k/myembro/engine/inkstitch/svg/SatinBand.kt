@@ -24,7 +24,9 @@ object SatinBand {
     data class Summary(val rows: Int, val normalP90: Double, val ratioP90: Double, val turnP90: Double,
         /** p90 of |Δ row length| ÷ distance between neighbouring rows' middles (width change rate, mm/mm). */ val widthRateP90: Double = 0.0,
         /** Row length at the column's two ends (first and last row), mm. */ val endWidths: Pair<Double, Double> = 0.0 to 0.0,
-        /** Max over the column of the mean turn (°/mm) across 5 consecutive rows (~2mm at 0.4mm spacing): a local fan. */ val turnWin5Max: Double = 0.0)
+        /** Max over the column of the mean turn (°/mm) across 5 consecutive rows (~2mm at 0.4mm spacing): a local fan. */ val turnWin5Max: Double = 0.0,
+        /** Row length max and p90 (mm); centerline curvature radius ÷ local width, p10 over the column (low = tight bend). */
+        val widthMax: Double = 0.0, val widthP90: Double = 0.0, val curveRatioP10: Double = Double.POSITIVE_INFINITY)
     private val f = GeometryFactory()
 
     private fun line(p: List<Point>): LineString = f.createLineString(p.map { Coordinate(Units.pixelsToMm(it.x), Units.pixelsToMm(it.y)) }.toTypedArray())
@@ -57,9 +59,19 @@ object SatinBand {
             prevDir = dir; prevMid = mid; prevLen = len; lens += len
         }
         if (normals.isEmpty()) return null
+        // Curvature radius of the row-middle line through points ~5 rows apart (circumradius), ÷ row length there.
+        val mids = pairs.map { (a, b) -> Coordinate(Units.pixelsToMm((a.x + b.x) / 2), Units.pixelsToMm((a.y + b.y) / 2)) to Units.pixelsToMm(hypot(b.x - a.x, b.y - a.y)) }
+        val curve = ArrayList<Double>()
+        for (i in 5 until mids.size - 5) {
+            val (p, _) = mids[i - 5]; val (q, w) = mids[i]; val (r, _) = mids[i + 5]
+            val a = p.distance(q); val b = q.distance(r); val c = p.distance(r)
+            val area2 = abs((q.x - p.x) * (r.y - p.y) - (r.x - p.x) * (q.y - p.y))
+            if (w > 0.05) curve += if (area2 < 1e-9) Double.POSITIVE_INFINITY else (a * b * c / (2 * area2)) / w
+        }
+        val p10 = if (curve.isEmpty()) Double.POSITIVE_INFINITY else curve.sorted()[((curve.size - 1) * 0.1).toInt()]
         var win = 0.0
         for (i in 0..angSteps.size - 4) { val a = (i until i + 4).sumOf { angSteps[it] }; val d = (i until i + 4).sumOf { distSteps[it] }; if (d > 0) win = maxOf(win, a / d) }
-        return Summary(normals.size, p90(normals), p90(ratios), p90(turns), p90(rates), lens.first() to lens.last(), win)
+        return Summary(normals.size, p90(normals), p90(ratios), p90(turns), p90(rates), lens.first() to lens.last(), win, lens.max(), p90(lens), p10)
     }
 
     /**

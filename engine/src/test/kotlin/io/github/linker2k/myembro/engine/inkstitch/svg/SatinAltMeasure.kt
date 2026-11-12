@@ -337,6 +337,18 @@ object SatinAltMeasure {
             File(args[2].replace(".tsv", ".pes")).writeBytes(pes); png(PesReader.read(pes), File(args[2].replace(".tsv", ".png")))
             return
         }
+        if (args[0] == "pieces") { // pieces <svg-dir> <out.tsv> <id>: ON render; every recorded satin piece with metrics and preview px
+            val c = loadCase(File(args[1]), args[3]); NarrowSatin.Stats.reset()
+            val r = VectorArt.render(c.art, c.width, name = args[3], hoop = c.hoop, narrowSatin = NarrowSatin.Experiment.ON)
+            val minX = r.pattern.stitches.minOf { it.x } / 10.0; val minY = r.pattern.stitches.minOf { it.y } / 10.0
+            // Preview: px = (PES mm + 4) × 16, PES mm = render mm − render minimum (PatternThreadSegments origin −40 units).
+            fun px(v: Double, m: Double) = (v - m + 4.0) * 16
+            File(args[2]).writeText("source\tsewn_or_rejected\tx\ty\tpx\tpy\tarea\twidth_max\twidth_p90\tturn_p90\twin5_max\tratio_p90\tnormal_p90\tcurve_ratio_p10\n" +
+                NarrowSatin.Stats.bands.joinToString("\n") { b -> listOf(b.source, if (b.rejected) "rejected" else "accepted", "%.1f".format(b.x), "%.1f".format(b.y),
+                    "%.0f".format(px(b.x, minX)), "%.0f".format(px(b.y, minY)), "%.1f".format(b.area), "%.2f".format(b.widthMax), "%.2f".format(b.widthP90),
+                    "%.1f".format(b.turnP90), "%.1f".format(b.turnWin5Max), "%.2f".format(b.ratioP90), "%.1f".format(b.normalP90), "%.2f".format(b.curveRatioP10.coerceAtMost(9999.0))).joinToString("\t") } + "\n")
+            println("PIECES ${NarrowSatin.Stats.bands.size} min ($minX,$minY)"); return
+        }
         if (args[0] == "simplelog") { // simplelog <svg-dir> <out.tsv> <id>: SIMPLE one-stroke reasons per satin-preferred piece
             val c = loadCase(File(args[1]), args[3]); NarrowSatin.Stats.reset()
             VectorArt.render(c.art, c.width, name = args[3], hoop = c.hoop, narrowSatin = NarrowSatin.Experiment.ON)

@@ -476,6 +476,8 @@ object VectorArt {
                     for (k in 0 until list.size - 1) {
                         val a = list[k]; val b = list[k + 1]
                         if (a.trimAfter || a.color != b.color) continue
+                        // Only moves that touch our variable-width satin (manager decision 2026-11-12); others as OFF.
+                        if (a.stitches.none { "myembro.satin" in it.tags } && b.stitches.none { "myembro.satin" in it.tags }) continue
                         val p = a.stitches.lastOrNull() ?: continue; val q = b.stitches.firstOrNull() ?: continue
                         val d = kotlin.math.hypot(p.x - q.x, p.y - q.y)
                         if (d < Units.mmToPixels(0.1) || d >= Units.mmToPixels(3.0)) continue

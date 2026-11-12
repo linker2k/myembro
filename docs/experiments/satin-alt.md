@@ -442,6 +442,36 @@ fan and a radial red area at the right edge: they pass both the one-stroke test 
 `~/myembro-private/reports/satin-alt-simple-{c29,fsheet,tiger}.png`. 126 rerun (`run126s2`) not started.
 
 
+Follow-up 1 — travel rule only for moves that touch our satin (manager decision; stitches of accepted pieces tagged
+`myembro.satin`), other moves as OFF (`run16`):
+
+| design | OFF jumps | SIMPLE, rule on all moves | SIMPLE, rule on our moves | travel uncovered mm OFF → SIMPLE | travel outside | blockers |
+|---|---|---|---|---|---|---|
+| c29-dark58 | 17 | 20 | 20 | 33.57 → 1.83 | 0 → 0 | 0 |
+| F-sheet-130x180 | 145 | 188 | 154 | 597.6 → 519.47 | 0 → 0 | 0 |
+| c01-minhwa-tiger-magpie | 153 | 223 | 167 | 522.22 → 473.31 | 5.31 → 4.85 | 0 |
+
+Satin unchanged (758.1 / 1464.0 / 2187.6mm²), gap 0.0 / 27.25 / 74.08, cell max 9 / 14 / 20, mirror c29 8/8. Jumps
+come back close to OFF (+3, +9, +14), not equal.
+
+Follow-up 2 — the three F-sheet fan spots. Preview px = (render mm − render minimum + 4) × 16
+(`PatternThreadSegments` origin −40 units, 16px/mm); `pieces` mode lists every recorded satin piece with its preview px
+(`pieces-*.tsv`). One accepted piece per spot:
+
+| spot (preview px) | area mm² | width max | width p90 | turn p90 | 5-row window max | ratio p90 | normal p90 | curve radius ÷ width p10 |
+|---|---|---|---|---|---|---|---|---|
+| yellow wave corner (1465, 313) | 27.4 | 2.62 | 2.49 | 33.2 | 33.1 | 1.17 | 28.0 | 0.77 |
+| bottom yellow fan (1604, 694) | 33.4 | 3.41 | 3.30 | 23.9 | 22.1 | 1.17 | 23.9 | 0.73 |
+| right red radial (1727, 419) | 79.5 | 5.65 | 4.30 | 17.7 | 48.8 | 2.03 | 51.3 | 0.43 |
+| font columns ≥ 20 rows (n = 38212) | | p99 18.25 | p99 16.26 | p99 41.85 | p99 92.62 | p99 7.39 | p99 62.16 | p1 0.31 |
+| good bands (c29 16 + tiger 29 accepted) | | max 5.63 | max 4.21 | max 41.40 | max 64.10 | max 3.06 | max 54.40 | min 0.80 |
+
+None of the three exceeds a font p99 (p1) limit, and no good band is flagged by them either. The only measure that
+separates these three from the c29/tiger bands is the curvature ratio (spots ≤ 0.77, good ≥ 0.80), with a thin margin and
+**no font basis**: 16.3% of font columns are below 0.78 (3.1% below 0.43). Proposal only: none font-based; a curvature
+limit would need its own basis (e.g. a real sew-out of tight-bend satin), **unverified (미확인)**.
+Crops: `~/myembro-private/reports/satin-alt-simple2-{c29,fsheet,tiger}.png`. 126 rerun not started.
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output
