@@ -59,3 +59,63 @@ class NarrowSatinSimpleV3Test {
         assertEquals(0.0, NarrowSatin.coverage(rect(0.0, 10.0), emptyList()))
     }
 }
+
+/** SIMPLE v4 (user direction 2026-11-14): on the ON path every fill piece is judged by SIMPLE; main's RegionSatin is not inherited. */
+class NarrowSatinJudgeAllTest {
+    private val main = listOf(StitchGroup(EmbThread(0xff000000.toInt()), listOf(Stitch(0.0, 0.0), Stitch(10.0, 0.0))))
+    private val simple = listOf(StitchGroup(EmbThread(0xff000000.toInt()), listOf(Stitch(0.0, 0.0), Stitch(0.0, 10.0))))
+
+    private fun <T> with(judgeAll: Boolean, simpleMode: Boolean = true, block: () -> T): T {
+        val j = NarrowSatin.judgeAll; val s = NarrowSatin.simpleMode
+        NarrowSatin.judgeAll = judgeAll; NarrowSatin.simpleMode = simpleMode
+        try { return block() } finally { NarrowSatin.judgeAll = j; NarrowSatin.simpleMode = s }
+    }
+
+    @Test fun v4NeverFallsBackToMainSatin() = with(true) {
+        assertEquals(simple, NarrowSatin.satinCandidate(false, { simple }) { main })
+        assertEquals(emptyList(), NarrowSatin.satinCandidate(false, { null }) { main })
+        assertEquals(emptyList(), NarrowSatin.satinCandidate(true, { simple }) { main })
+    }
+
+    @Test fun beforeV4MainSatinIsInherited() = with(false) {
+        assertEquals(simple, NarrowSatin.satinCandidate(false, { simple }) { main })
+        assertEquals(main, NarrowSatin.satinCandidate(false, { null }) { main })
+        assertEquals(main, NarrowSatin.satinCandidate(true, { simple }) { main })
+    }
+
+    @Test fun judgeAllNeedsSimpleMode() = with(true, simpleMode = false) {
+        assertEquals(main, NarrowSatin.satinCandidate(false, { null }) { main })
+    }
+
+    @Test fun branchedMainSatinPieceIsTatamiInV4() {
+        // A 1.5mm "Q": a ring with a tail is a fork (not one stroke); main sews it as RegionSatin.
+        val art = VectorArt.parseSvg("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><path fill="#224488" d="M20 3A12 12 0 1 1 19.99 3ZM20 4.5A10.5 10.5 0 1 0 20.01 4.5Z M28 23L38 37L36.8 37.9L26.8 23.9Z"/></svg>""")
+        fun method(mode: NarrowSatin.Experiment, judgeAll: Boolean) = with(judgeAll) {
+            VectorArt.render(art, 40.0, narrowSatin = mode).parts.single { it.paths.isNotEmpty() }.method
+        }
+        val off = method(NarrowSatin.Experiment.OFF, false)
+        assertEquals(StitchTypeRule.Type.SATIN, off, "main sews the plus as RegionSatin (precondition)")
+        assertEquals(off, method(NarrowSatin.Experiment.ON, false), "before v4 the ON path inherits main's satin")
+        assertEquals(StitchTypeRule.Type.TATAMI, method(NarrowSatin.Experiment.ON, true))
+    }
+
+    @Test fun mainTatamiRegionIsOfferedToVariableSatinInV4() {
+        // A 6mm-wide bar: main sews it as tatami; v4 offers it to SIMPLE first (a piece log entry), before v4 it is not offered.
+        val art = VectorArt.parseSvg("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><path fill="#224488" d="M5 17H35V23H5Z"/></svg>""")
+        assertEquals(StitchTypeRule.Type.TATAMI, VectorArt.render(art, 40.0).parts.single { it.paths.isNotEmpty() }.method)
+        fun offered(judgeAll: Boolean) = with(judgeAll) { NarrowSatin.Stats.reset(); VectorArt.render(art, 40.0, narrowSatin = NarrowSatin.Experiment.ON); NarrowSatin.Stats.pieceLog.isNotEmpty() }
+        assertFalse(offered(false))
+        assertTrue(offered(true))
+    }
+
+    @Test fun oneStrokeMainSatinPieceIsRemadeAsVariableSatinInV4() {
+        // A 1.5mm ring: main sews it as RegionSatin; v4 sews it with the SIMPLE variable-width satin (myembro.satin tag).
+        val art = VectorArt.parseSvg("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><path fill="#224488" d="M20 5A15 15 0 1 1 19.99 5ZM20 6.5A13.5 13.5 0 1 0 20.01 6.5Z"/></svg>""")
+        assertEquals(StitchTypeRule.Type.SATIN, VectorArt.render(art, 40.0).parts.single { it.paths.isNotEmpty() }.method)
+        with(true) {
+            val r = VectorArt.render(art, 40.0, narrowSatin = NarrowSatin.Experiment.ON)
+            assertEquals(StitchTypeRule.Type.SATIN, r.parts.single { it.paths.isNotEmpty() }.method)
+            assertTrue(NarrowSatin.lastGroups.any { g -> g.stitches.any { "myembro.satin" in it.tags } })
+        }
+    }
+}

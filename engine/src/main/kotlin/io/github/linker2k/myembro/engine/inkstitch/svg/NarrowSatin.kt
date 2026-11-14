@@ -785,6 +785,25 @@ object NarrowSatin {
      * uncovered compared with OFF stays on main's path. SIMPLE v3 (user decision 2026-11-14): (c) uncovered share >
      * [maxUncovered]; (d) [mixedSpaces]. Re-render until no new piece is denied (≤ 4 rounds).
      */
+    /**
+     * SIMPLE v4 (user decisions 2026-11-14: the experiment judges every piece itself; "replace the app's satin with the
+     * variable width"): with SATIN_ALT_JUDGEALL=1 every fill region (main's RegionSatin candidates and main's tatami
+     * regions) tries the SIMPLE variable-width satin and is satin only if SIMPLE accepts it (one stroke + band test, then
+     * the renderSimple rules: source coverage, mixed space, guards); otherwise tatami. RegionSatin is not used on ON.
+     * Stroke/lettering satin is out of scope. Main (OFF) is unchanged; default switch and merge wait for the user.
+     * Measured basis: main's own satin over the source piece, tiger 8/8 and F-sheet 5/5 pieces > 1% uncovered
+     * (max 37.9% / 31.2%; ~/myembro-private/reports/satin-cov-allsatin-*.json).
+     */
+    @Volatile var judgeAll: Boolean = System.getenv("SATIN_ALT_JUDGEALL") == "1"
+
+    /**
+     * Satin candidate of one fill piece on the ON path. v4 ([judgeAll]): SIMPLE result or nothing (empty = the caller
+     * falls through to tatami); a denied piece gets nothing. Before v4: SIMPLE result unless denied, else main's RegionSatin.
+     */
+    fun satinCandidate(denied: Boolean, simple: () -> List<StitchGroup>?, main: () -> List<StitchGroup>): List<StitchGroup> =
+        if (judgeAll && simpleMode) (if (denied) null else simple()).orEmpty()
+        else (if (denied) null else simple()) ?: main()
+
     /** Thread half-width for [coverage]: a 0.4mm thread line (the Stage 8 measurement unit). */
     const val THREAD_HALF_MM = 0.2
     /**
@@ -876,7 +895,9 @@ object NarrowSatin {
                 val pieces = on.parts.filter { it.paths.isNotEmpty() && it.method != StitchTypeRule.Type.RUNNING }
                     .map { it to geom(it) }.filter { !it.second.isEmpty && it.second.area > 0 }
                     .map { (part, g) -> SpacePiece(g, part.thread.color, part.method, part.method == StitchTypeRule.Type.SATIN &&
-                        offTatami.any { o -> o.centroid.distance(g.centroid) < 0.3 && abs(o.area - g.area) < 0.05 * g.area }) }
+                        // v4: every satin piece SIMPLE sewed (main-origin too); before v4: only pieces main sewed as tatami.
+                        (if (judgeAll) accepted.any { (x, y, a) -> hypot(x - g.centroid.x, y - g.centroid.y) < 0.6 && abs(a - g.area) < 0.05 * g.area }
+                         else offTatami.any { o -> o.centroid.distance(g.centroid) < 0.3 && abs(o.area - g.area) < 0.05 * g.area })) }
                 for (i in mixedSpaces(pieces)) {
                     val c = pieces[i].geometry.centroid; val a = pieces[i].geometry.area
                     accepted.filter { (x, y, a2) -> hypot(x - c.x, y - c.y) < 0.6 && abs(a2 - a) < 0.05 * a }

@@ -198,12 +198,19 @@ object SatinAltMeasure {
     private fun coverage(input: File, out: File, ids: List<String>) {
         out.mkdirs()
         for (key in ids) {
-            val done = File(out, "$key.cov3.json"); if (done.isFile) { println("SKIP $key"); continue }
+            val done = File(out, "$key.cov4.json"); if (done.isFile) { println("SKIP $key"); continue }
             val c = loadCase(input, key)
             val off = VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, captureRegions = true)
             var denied: Set<String> = emptySet()
-            NarrowSatin.renderSimple { m, deny -> NarrowSatin.Stats.reset(); denied = deny.toSet()
+            // Engine view, accumulated over the renderSimple rounds: SIMPLE coverage per piece and the last pieceLog line.
+            val engCov = HashMap<String, Double>(); val engLog = LinkedHashMap<String, List<String>>()
+            fun keep() { engCov.putAll(NarrowSatin.Stats.pieceCoverage)
+                NarrowSatin.Stats.pieceLog.toList().map { it.split("\t") }.forEach { engLog["%.2f,%.2f,%.1f".format(it[0].toDouble(), it[1].toDouble(), it[2].toDouble())] = it } }
+            NarrowSatin.Stats.v3Log.clear()
+            NarrowSatin.renderSimple { m, deny -> keep(); NarrowSatin.Stats.reset(); denied = deny.toSet()
                 VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = m, narrowDeny = deny) }
+            keep(); NarrowSatin.Stats.reset()
+            val v3Deny = NarrowSatin.Stats.v3Log.toList().map { it.split("\t") }.associate { it[1] to it[0] }
             val v2 = VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = NarrowSatin.Experiment.ON, narrowDeny = denied, captureRegions = true)
             val minX = v2.pattern.stitches.minOf { it.x } / 10.0; val minY = v2.pattern.stitches.minOf { it.y } / 10.0
             fun px(v: Double, m: Double) = (v - m + 4.0) * 16
@@ -230,11 +237,26 @@ object SatinAltMeasure {
             val v2Satin = v2P.filter { it.part.method == StitchTypeRule.Type.SATIN }
             fun inter(a: org.locationtech.jts.geom.Geometry, b: org.locationtech.jts.geom.Geometry) =
                 org.locationtech.jts.operation.overlayng.OverlayNGRobust.overlay(a, b, org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION)
-            val srcRows = offTatami.mapNotNull { o ->
+            val srcRows = offP.filter { it.part.method == StitchTypeRule.Type.TATAMI || it.part.method == StitchTypeRule.Type.SATIN }.mapNotNull { o ->
                 val over = v2Satin.filter { p -> p.g.envelopeInternal.intersects(o.g.envelopeInternal) && inter(p.g, o.g).area > 0.5 * p.g.area }
-                if (over.isEmpty()) return@mapNotNull null
+                val oc = o.g.centroid
+                val eng = engLog.entries.filter { (_, l) -> kotlin.math.hypot(l[0].toDouble() - oc.x, l[1].toDouble() - oc.y) < 0.3 && kotlin.math.abs(l[2].toDouble() - o.g.area) < 0.05 * o.g.area }
+                val mainSatin = o.part.method == StitchTypeRule.Type.SATIN
+                if (over.isEmpty() && !mainSatin && eng.none { it.value[3] == "accepted" }) return@mapNotNull null
+                val engKey = eng.firstOrNull()?.key
+                val reason = when {
+                    over.isNotEmpty() -> "satin"
+                    engKey != null && engKey in v3Deny -> "denied:" + v3Deny.getValue(engKey)
+                    engKey != null && engKey in denied -> "denied:guard(mirror/travel)"
+                    eng.any { it.value[3] == "accepted" } -> "accepted, then coverage check (generateRegion)"
+                    eng.isNotEmpty() -> "rejected: " + eng.first().value.getOrElse(4) { "" }.take(160)
+                    else -> "not offered"
+                }
+                val offLines = if (mainSatin) off.regionPatterns[o.part.regionId]?.let(::needleLines).orEmpty() else emptyList()
+                val offUnc = if (mainSatin) (if (offLines.isEmpty()) 1.0 else 1 - inter(o.g, threadArea(offLines)).area / o.g.area) else null
                 val lines = over.flatMap { v2.regionPatterns[it.part.regionId]?.let(::needleLines).orEmpty() }
                 val covered = if (lines.isEmpty()) 0.0 else inter(o.g, threadArea(lines)).area
+                val engCovV = engKey?.let { engCov[it] }
                 val e = o.g.envelopeInternal; val cc = o.g.centroid.coordinate
                 over to buildJsonObject {
                     put("color", "%06x".format(o.part.thread.color and 0xFFFFFF))
@@ -243,9 +265,13 @@ object SatinAltMeasure {
                     put("area_src", "%.3f".format(o.g.area).toDouble()); put("area_satin", "%.3f".format(over.sumOf { it.g.area }).toDouble())
                     put("satin_parts", over.size); put("uncovered_mm2", "%.4f".format(o.g.area - covered).toDouble())
                     put("cov", "%.5f".format(covered / o.g.area).toDouble())
+                    put("origin", if (mainSatin) "main" else "new"); put("verdict", if (over.isNotEmpty()) "satin" else "tatami")
+                    put("uncovered_off", offUnc?.let { JsonPrimitive("%.5f".format(it).toDouble()) } ?: JsonNull)
+                    put("engine_cov", engCovV?.let { JsonPrimitive("%.5f".format(it).toDouble()) } ?: JsonNull)
+                    put("reason", reason)
                 }
             }
-            val newSatin = srcRows.flatMap { it.first }.toSet()
+            val newSatin = srcRows.filter { it.second.getValue("origin").jsonPrimitive.content == "new" }.flatMap { it.first }.toSet()
             // (B) union-find over v2 pieces of one colour within the coverage tolerance.
             val parent = IntArray(v2P.size) { it }
             fun find(i: Int): Int { var x = i; while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x] }; return x }
@@ -270,10 +296,12 @@ object SatinAltMeasure {
             val rowJ = buildJsonObject {
                 put("id", key); put("min_mm", JsonArray(listOf(JsonPrimitive(minX), JsonPrimitive(minY))))
                 put("off_tatami", JsonArray(offTatami.map { row(off, it) }))
-                put("v3_src", JsonArray(srcRows.map { it.second }))
+                put("src", JsonArray(srcRows.map { it.second }))
                 put("engine_cov", JsonArray(NarrowSatin.Stats.pieceCoverage.map { (k, v) -> JsonPrimitive("$k=%.5f".format(v)) }))
                 put("v2_satin_spaces", JsonArray(spaces))
             }
+            // SATIN_ALT_COVPES=1: also save the ON result (captured render; same stitches) for crops.
+            if (System.getenv("SATIN_ALT_COVPES") == "1") File(out, "$key-ON.pes").writeBytes(PesWriter.write(PesWriter.prepareForOutput(v2.pattern), PesWriteSettings(hoop = HoopSpec.H130x180)))
             done.writeText(rowJ.toString() + "\n"); println("COV $key off_tatami ${offTatami.size} src_pieces ${srcRows.size} new_satin ${newSatin.size} satin_spaces ${spaces.size}"); System.out.flush()
         }
     }

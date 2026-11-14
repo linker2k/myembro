@@ -415,9 +415,15 @@ object VectorArt {
                         if (left.isEmpty() && groups.size > mark) { if (wideParts > 0) NarrowSatin.Stats.mixedPieces++; if (splitJumped) NarrowSatin.Stats.splitWithJumps++; continue }
                     }
                 }
-                emit(index, role, piece, thread, w, rgb, type, satin = {
-                    (if (narrowSatin == NarrowSatin.Experiment.ON && (narrowShapes == null || index in narrowShapes) && NarrowSatin.pieceKey(toMm.transform(piece)) !in narrowDeny) NarrowSatin.whole(toMm.transform(piece), thread, previous()) else null)
-                        ?: RegionSatin.groups(toMm.transform(piece), { x, y -> Point(Units.mmToPixels(x), Units.mmToPixels(y)) }, thread).orEmpty()
+                // SIMPLE v4 (user decision 2026-11-14): every fill region tries the variable-width satin first; a region
+                // main would sew as tatami falls back to tatami when SIMPLE does not accept it (generateRegion order).
+                val v4 = narrowSatin == NarrowSatin.Experiment.ON && NarrowSatin.simpleMode && NarrowSatin.judgeAll &&
+                    (narrowShapes == null || index in narrowShapes) && regionOverride == null && type == StitchTypeRule.Type.TATAMI
+                emit(index, role, piece, thread, w, rgb, if (v4) StitchTypeRule.Type.SATIN else type, satin = {
+                    val main = { RegionSatin.groups(toMm.transform(piece), { x, y -> Point(Units.mmToPixels(x), Units.mmToPixels(y)) }, thread).orEmpty() }
+                    if (narrowSatin == NarrowSatin.Experiment.ON && (narrowShapes == null || index in narrowShapes))
+                        NarrowSatin.satinCandidate(NarrowSatin.pieceKey(toMm.transform(piece)) in narrowDeny, { NarrowSatin.whole(toMm.transform(piece), thread, previous()) }, main)
+                    else main()
                 }, retainedSmall=previousType==StitchTypeRule.Type.RUNNING)
             }
         }
