@@ -442,7 +442,78 @@ object SatinAltMeasure {
         return total to uncovered
     }
 
+    /**
+     * covgeom <sample-svg-dir> <out-dir> <id,...> (user request 2026-11-14, read/output only): for every piece rule (c)
+     * (D4 1%) sent back to tatami, the satin v4 tried before the revert = that piece's regionPatterns stitches in the
+     * renderSimple round that denied it. Writes <id>.covgeom.json (geom_src / geom_covered / geom_uncovered as
+     * [shell, holes] px rings, px = (mm - OFF render minimum + 4) * 16, thread half-width 0.2mm; cov recomputed with
+     * NarrowSatin.sourceCoverage must equal the engine value) and <id>.covgeom-<n>.png (only those stitches, 16px/mm,
+     * piece bbox ± 40px). Skips existing outputs.
+     */
+    private fun covGeom(input: File, out: File, ids: List<String>) {
+        out.mkdirs()
+        for (key in ids) {
+            val done = File(out, "$key.covgeom.json"); if (done.isFile) { println("SKIP $key"); continue }
+            val c = loadCase(input, key)
+            val off = VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, captureRegions = true)
+            val minXu = off.pattern.stitches.minOf { it.x }.toDouble(); val minYu = off.pattern.stitches.minOf { it.y }.toDouble()
+            fun px(v: Double, mu: Double) = "%.1f".format((v - mu / 10.0 + 4.0) * 16).toDouble()
+            // ON results of every renderSimple round, with the v3Log size at the time the next round started.
+            val rounds = ArrayList<VectorArt.Result>()
+            NarrowSatin.Stats.v3Log.clear()
+            NarrowSatin.renderSimple { m, deny -> NarrowSatin.Stats.reset()
+                VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = m, narrowDeny = deny, captureRegions = true).also { if (m == NarrowSatin.Experiment.ON) rounds += it } }
+            val denied = NarrowSatin.Stats.v3Log.map { it.split("\t") }.filter { it[0] == "coverage" }
+            fun ring(r: org.locationtech.jts.geom.LinearRing) = JsonArray(r.coordinates.map { JsonArray(listOf(JsonPrimitive(px(it.x, minXu)), JsonPrimitive(px(it.y, minYu)))) })
+            fun polys(g: org.locationtech.jts.geom.Geometry) = JsonArray((0 until g.numGeometries).map { g.getGeometryN(it) }.filterIsInstance<org.locationtech.jts.geom.Polygon>().filter { !it.isEmpty }
+                .map { p -> JsonArray(listOf(ring(p.exteriorRing)) + (0 until p.numInteriorRing).map { ring(p.getInteriorRingN(it)) }) })
+            val rows = denied.mapIndexed { n, l ->
+                val q = l[1].split(","); val kx = q[0].toDouble(); val ky = q[1].toDouble(); val ka = q[2].toDouble()
+                // The round that denied it is the last ON round still holding the piece as satin.
+                val hit = rounds.asReversed().firstNotNullOf { r -> r.parts.filter { it.method == StitchTypeRule.Type.SATIN && it.paths.isNotEmpty() }
+                    .map { it to PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }
+                    .firstOrNull { (_, g) -> !g.isEmpty && hypot(g.centroid.x - kx, g.centroid.y - ky) < 0.6 && kotlin.math.abs(g.area - ka) < 0.05 * g.area + 0.05 }?.let { Triple(r, it.first, it.second) } }
+                val (r, part, g) = hit
+                val pat = r.regionPatterns.getValue(part.regionId)
+                val lines = NarrowSatin.needleLinesMm(pat)
+                val cov = NarrowSatin.sourceCoverage(g, lines)
+                val thread = buffered(lines, THREAD_HALF_MM)
+                val covered = org.locationtech.jts.operation.overlayng.OverlayNGRobust.overlay(g, thread, org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION)
+                val unc = diff(g, thread)
+                val e = g.envelopeInternal; val cc = g.centroid.coordinate
+                val bb = listOf(px(e.minX, minXu), px(e.minY, minYu), px(e.maxX, minXu), px(e.maxY, minYu))
+                // PNG: only the tried stitches, 16px/mm (FixedRealisticPreview), frame bbox ± 40px.
+                val x0 = kotlin.math.floor(bb[0]).toInt() - 40; val y0 = kotlin.math.floor(bb[1]).toInt() - 40
+                val w = kotlin.math.ceil(bb[2]).toInt() + 40 - x0; val h = kotlin.math.ceil(bb[3]).toInt() + 40 - y0
+                val segs = PatternThreadSegments.from(pat, minXu - 40.0 + x0 / 1.6, minYu - 40.0 + y0 / 1.6).toList()
+                val pixels = RealisticThreadRenderer.render(w, h, FixedRealisticPreview.dpi, segs,
+                    io.github.linker2k.myembro.engine.render.realistic.RealisticThreadRendererTest().rasterizer, pixelsPerSvgUnit = FixedRealisticPreview.svgScale)
+                val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB); img.setRGB(0, 0, w, h, pixels, 0, w)
+                val pngFile = File(out, "$key.covgeom-$n.png"); if (!pngFile.exists()) ImageIO.write(img, "png", pngFile)
+                buildJsonObject {
+                    put("key", l[1]); put("engine_cov", l[2].toDouble()); put("cov", "%.5f".format(cov).toDouble())
+                    put("region", part.regionId); put("color", "%06x".format(part.thread.color and 0xFFFFFF))
+                    put("area_src", "%.3f".format(g.area).toDouble()); put("uncovered_mm2", "%.4f".format(unc.area).toDouble())
+                    put("uncovered_pct", "%.3f".format(100 * (1 - cov)).toDouble())
+                    put("px", px(cc.x, minXu)); put("py", px(cc.y, minYu)); put("bbox_px", JsonArray(bb.map { JsonPrimitive(it) }))
+                    put("png", pngFile.name); put("png_origin_px", JsonArray(listOf(JsonPrimitive(x0), JsonPrimitive(y0))))
+                    put("stitches", pat.stitches.size); put("needle_segments", lines.size)
+                    put("geom_src", polys(g)); put("geom_covered", polys(covered)); put("geom_uncovered", polys(unc))
+                }
+            }
+            done.writeText(buildJsonObject {
+                put("id", key); put("px_frame", "px = (OFF render mm - OFF render minimum + 4) * 16, same as bbox_px")
+                put("polygon_format", "list of polygons; polygon = [shell ring, hole rings...]; ring = [[x_px, y_px], ...] closed")
+                put("definition", "pieces denied by rule (c) (D4 1%): geom_src = the satin part's outline (main's emit region); stitches = that part's regionPatterns in the renderSimple round that denied it (locks, 0.1mm units); geom_covered = src ∩ 0.2mm half-width thread area; geom_uncovered = src − covered")
+                put("pieces", JsonArray(rows))
+            }.toString() + "\n")
+            rows.forEach { println("COVGEOM $key ${it.getValue("key")} engine ${it.getValue("engine_cov")} recomputed ${it.getValue("cov")} uncovered ${it.getValue("uncovered_mm2")} mm2 bbox ${it.getValue("bbox_px")}") }
+            println("COVGEOM $key pieces ${rows.size}"); System.out.flush()
+        }
+    }
+
     @JvmStatic fun main(args: Array<String>) {
+        if (args[0] == "covgeom") { covGeom(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "coverage") { coverage(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "cellcheck") { // cellcheck <pes-dir> <out.json> <ids>: SewoutCheck cell peak of saved OFF/ON PES (no re-render)
             val hoops = Json.parseToJsonElement(File("tools/samples/catalog.json").readText()).jsonObject.getValue("designs").jsonArray
