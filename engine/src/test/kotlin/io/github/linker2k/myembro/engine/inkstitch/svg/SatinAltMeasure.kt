@@ -208,7 +208,7 @@ object SatinAltMeasure {
                 NarrowSatin.Stats.pieceLog.toList().map { it.split("\t") }.forEach { engLog["%.2f,%.2f,%.1f".format(it[0].toDouble(), it[1].toDouble(), it[2].toDouble())] = it } }
             NarrowSatin.Stats.v3Log.clear()
             NarrowSatin.renderSimple { m, deny -> keep(); NarrowSatin.Stats.reset(); denied = deny.toSet()
-                VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = m, narrowDeny = deny) }
+                VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = m, narrowDeny = deny, captureRegions = true) }
             keep(); NarrowSatin.Stats.reset()
             val v3Deny = NarrowSatin.Stats.v3Log.toList().map { it.split("\t") }.associate { it[1] to it[0] }
             val v2 = VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = NarrowSatin.Experiment.ON, narrowDeny = denied, captureRegions = true)
@@ -254,9 +254,9 @@ object SatinAltMeasure {
                 }
                 val offLines = if (mainSatin) off.regionPatterns[o.part.regionId]?.let(::needleLines).orEmpty() else emptyList()
                 val offUnc = if (mainSatin) (if (offLines.isEmpty()) 1.0 else 1 - inter(o.g, threadArea(offLines)).area / o.g.area) else null
-                val lines = over.flatMap { v2.regionPatterns[it.part.regionId]?.let(::needleLines).orEmpty() }
-                val covered = if (lines.isEmpty()) 0.0 else inter(o.g, threadArea(lines)).area
-                val engCovV = engKey?.let { engCov[it] }
+                val lines = over.flatMap { NarrowSatin.needleLinesMm(v2.regionPatterns[it.part.regionId]) }
+                val covered = NarrowSatin.sourceCoverage(o.g, lines) * o.g.area
+                val engCovV = engKey?.let { NarrowSatin.Stats.ruleCoverage[it] }
                 val e = o.g.envelopeInternal; val cc = o.g.centroid.coordinate
                 over to buildJsonObject {
                     put("color", "%06x".format(o.part.thread.color and 0xFFFFFF))
@@ -607,7 +607,7 @@ object SatinAltMeasure {
                     val simpleGuard = System.getenv("SATIN_ALT_SIMPLEGUARD") == "1" && mode == NarrowSatin.Experiment.ON
                     var denied: Set<String> = emptySet()
                     val r = if (simpleGuard) NarrowSatin.renderSimple { m, deny -> NarrowSatin.Stats.reset(); denied = deny.toSet()
-                            VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = m, narrowDeny = deny) }
+                            VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = m, narrowDeny = deny, captureRegions = true) }
                         else if (guard) NarrowSatin.renderGuarded({ shapes, m -> VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = m, narrowShapes = shapes) }, art.shapes.size)
                         .also { shapesOn = it.second }.first
                         else VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = mode)
@@ -643,7 +643,8 @@ object SatinAltMeasure {
                         ("band_pieces_sewn" to JsonPrimitive(sewnBands.size)) + ("not_band_pieces" to JsonPrimitive(notBand)) +
                         ("mixed_spaces" to JsonPrimitive(mixedSpaces)) + ("v3_denied_mixed" to JsonPrimitive(v3.count { it.startsWith("mixed") })) +
                         ("v3_denied_coverage" to JsonPrimitive(v3.count { it.startsWith("coverage") })) +
-                        ("min_piece_coverage" to JsonPrimitive("%.4f".format(NarrowSatin.Stats.pieceCoverage.values.minOrNull() ?: 1.0).toDouble()))))
+                        ("min_piece_coverage" to JsonPrimitive("%.4f".format(NarrowSatin.Stats.pieceCoverage.values.minOrNull() ?: 1.0).toDouble())) +
+                        ("min_rule_coverage" to JsonPrimitive("%.5f".format(NarrowSatin.Stats.ruleCoverage.values.minOrNull() ?: 1.0).toDouble()))))
                     val pes = PesWriter.write(PesWriter.prepareForOutput(r.pattern), PesWriteSettings(hoop = HoopSpec.H130x180))
                     File(out, "$key-${mode.name}.pes").writeBytes(pes)
                     if (System.getenv("SATIN_ALT_PNG") != "0") png(PesReader.read(pes), File(out, "$key-${mode.name}.png"))

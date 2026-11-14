@@ -795,7 +795,7 @@ object NarrowSatin {
      * within 0.5mm, areas within 5%, the harness's pair rule) is satin only if both members are; otherwise both stay on
      * main's path. (b) a satin piece next to (≤ 0.27mm + 0.2mm thread half-width) same-colour fill travel that becomes
      * uncovered compared with OFF stays on main's path. SIMPLE v3 (user decision 2026-11-14): (c) uncovered share >
-     * [maxUncovered]; (d) [mixedSpaces]. Re-render until no new piece is denied (≤ 4 rounds).
+     * [maxUncovered] (D4, [sourceCoverage] on the finished stitches; the caller renders with captureRegions = true); (d) [mixedSpaces]. Re-render until no new piece is denied (≤ 4 rounds).
      */
     /**
      * SIMPLE v4 (user decisions 2026-11-14: the experiment judges every piece itself; "replace the app's satin with the
@@ -829,7 +829,30 @@ object NarrowSatin {
     /** SIMPLE v3 switch for the mixed-space rule (default on in SIMPLE); SATIN_ALT_NOMIXED=1 turns it off for measurement. */
     @Volatile var mixedRule: Boolean = System.getenv("SATIN_ALT_NOMIXED") != "1"
 
-    /** Share of [regionMm] covered by the thread area (needle segments buffered by [THREAD_HALF_MM]) of [groups] (px). */
+    /** Needle segments (mm) of a finished pattern: STITCH after STITCH/JUMP, zero-length dropped (0.1mm units / 10). */
+    fun needleLinesMm(p: io.github.linker2k.myembro.engine.model.EmbPattern?): List<LineString> {
+        if (p == null) return emptyList()
+        val lines = ArrayList<LineString>(); var prev: Coordinate? = null
+        for (s in p.stitches) {
+            val c = Coordinate(s.x / 10.0, s.y / 10.0)
+            when (s.command) {
+                io.github.linker2k.myembro.engine.model.Command.STITCH -> { prev?.let { if (!it.equals2D(c)) lines += factory.createLineString(arrayOf(it, c)) }; prev = c }
+                io.github.linker2k.myembro.engine.model.Command.JUMP -> prev = c
+                else -> prev = null
+            }
+        }
+        return lines
+    }
+
+    /** D4 coverage: share of the source piece [regionMm] inside the thread area ([THREAD_HALF_MM]) of [lines] (mm). */
+    fun sourceCoverage(regionMm: Geometry, lines: List<LineString>): Double {
+        if (regionMm.area <= 0) return 1.0
+        if (lines.isEmpty()) return 0.0
+        val thread = UnaryUnionOpHelper.union(lines.chunked(2000).map { factory.createMultiLineString(it.toTypedArray()).buffer(THREAD_HALF_MM) })
+        return org.locationtech.jts.operation.overlayng.OverlayNGRobust.overlay(regionMm, thread, org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION).area / regionMm.area
+    }
+
+    /** Pre-lock estimate (measurement only, Stats.pieceCoverage): share of [regionMm] covered by the thread area (needle segments buffered by [THREAD_HALF_MM]) of [groups] (px). */
     fun coverage(regionMm: Geometry, groups: List<StitchGroup>): Double {
         if (regionMm.area <= 0) return 1.0
         val lines = groups.flatMap { g -> g.stitches.zipWithNext().filter { (a, b) -> !b.jump && (a.x != b.x || a.y != b.y) }
@@ -867,6 +890,7 @@ object NarrowSatin {
     fun renderSimple(render: (Experiment, Set<String>) -> VectorArt.Result): VectorArt.Result {
         val off = render(Experiment.OFF, emptySet())
         val offUncovered = uncoveredFillTravel(lastGroups).keys
+        Stats.ruleCoverage.clear()
         fun geom(part: VectorArt.Part) = io.github.linker2k.myembro.engine.geometry.PolygonRegion.fromPaths(part.paths, io.github.linker2k.myembro.engine.geometry.FillRule.EVEN_ODD).geometry
         val offTatami = off.parts.filter { it.method == StitchTypeRule.Type.TATAMI && it.paths.isNotEmpty() }.map(::geom).filter { !it.isEmpty && it.area > 0 }
         val deny = HashSet<String>()
@@ -897,10 +921,17 @@ object NarrowSatin {
                 }
             }
             // (c) SIMPLE v3: uncovered share above [maxUncovered]
-            for ((x, y, area) in accepted) {
-                val key = "%.2f,%.2f,%.1f".format(x, y, area)
-                val cov = Stats.pieceCoverage[key] ?: continue
-                if (uncoveredTooHigh(cov)) { newDeny += key; Stats.v3Log += "coverage\t$key\t%.4f".format(cov) }
+            // D4 definition (decisions.md): denominator = the source piece (the satin part's outline = main's emit region
+            // in SIMPLE), numerator = that piece ∩ thread area of the part's finished stitches (regionPatterns: locks and
+            // 0.1mm PES units included), the same function the measurement harness uses.
+            require(on.regionPatterns.isNotEmpty() || satinParts.isEmpty()) { "renderSimple needs render(..., captureRegions = true)" }
+            for ((part, g) in satinParts) {
+                val c = g.centroid
+                val hit = accepted.filter { (x, y, a) -> hypot(x - c.x, y - c.y) < 0.6 && abs(a - g.area) < 0.05 * g.area }
+                if (hit.isEmpty()) continue
+                val cov = sourceCoverage(g, needleLinesMm(on.regionPatterns[part.regionId]))
+                for ((x, y, a) in hit) { val key = "%.2f,%.2f,%.1f".format(x, y, a); Stats.ruleCoverage[key] = cov
+                    if (uncoveredTooHigh(cov)) { newDeny += key; Stats.v3Log += "coverage\t$key\t%.5f".format(cov) } }
             }
             // (d) SIMPLE v3: new satin in a connected same-colour space that holds tatami
             if (mixedRule) {
@@ -956,6 +987,8 @@ object NarrowSatin {
         val bands = java.util.Collections.synchronizedList(mutableListOf<Band>())
         /** SIMPLE: covered share per accepted piece (key "x,y,area" as [pieceKey]); measurement + rule (c). */
         val pieceCoverage = java.util.concurrent.ConcurrentHashMap<String, Double>()
+        /** Rule (c) value per piece key (D4 definition, finished stitches); kept across rounds, cleared by renderSimple. */
+        val ruleCoverage = java.util.concurrent.ConcurrentHashMap<String, Double>()
         /** [forkAllow] pieces built with the fork-split path: band pass, joints, sections, centerline lines, band values. */
         val forkProbe = java.util.concurrent.ConcurrentHashMap<String, String>()
         /** SIMPLE v3 denials: rule, piece key, value. Not cleared by [reset] (renderSimple resets between rounds). */

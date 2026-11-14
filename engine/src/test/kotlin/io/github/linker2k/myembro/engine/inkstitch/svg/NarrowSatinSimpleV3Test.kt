@@ -118,4 +118,31 @@ class NarrowSatinJudgeAllTest {
             assertTrue(NarrowSatin.lastGroups.any { g -> g.stitches.any { "myembro.satin" in it.tags } })
         }
     }
+
+    private val ringArt = VectorArt.parseSvg("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><path fill="#224488" d="M20 5A15 15 0 1 1 19.99 5ZM20 6.5A13.5 13.5 0 1 0 20.01 6.5Z"/><path fill="#cc4422" d="M5 17H35V23H5Z"/></svg>""")
+
+    @Test fun captureRegionsDoesNotChangeStitches() = with(true) {
+        val a = VectorArt.render(ringArt, 40.0, narrowSatin = NarrowSatin.Experiment.ON).pattern.stitches
+        val b = VectorArt.render(ringArt, 40.0, narrowSatin = NarrowSatin.Experiment.ON, captureRegions = true).pattern.stitches
+        assertEquals(a.map { Triple(it.x, it.y, it.command) }, b.map { Triple(it.x, it.y, it.command) })
+    }
+
+    @Test fun engineRuleCoverageEqualsMeasurementOnFinishedStitches() = with(true) {
+        val r = NarrowSatin.renderSimple { m, deny -> NarrowSatin.Stats.reset(); VectorArt.render(ringArt, 40.0, narrowSatin = m, narrowDeny = deny, captureRegions = true) }
+        val f = org.locationtech.jts.geom.GeometryFactory()
+        val satin = r.parts.filter { it.method == StitchTypeRule.Type.SATIN && it.paths.isNotEmpty() }
+        assertTrue(satin.isNotEmpty())
+        assertTrue(NarrowSatin.Stats.ruleCoverage.isNotEmpty())
+        for (part in satin) {
+            val g = io.github.linker2k.myembro.engine.geometry.PolygonRegion.fromPaths(part.paths, io.github.linker2k.myembro.engine.geometry.FillRule.EVEN_ODD).geometry
+            // Independent D4 measurement: needle segments of the finished region pattern (0.1mm units), 0.2mm half-width.
+            val pts = r.regionPatterns.getValue(part.regionId).stitches
+            val segs = pts.zipWithNext().filter { (a, b) -> b.command == Command.STITCH && (a.command == Command.STITCH || a.command == Command.JUMP) && (a.x != b.x || a.y != b.y) }
+                .map { (a, b) -> f.createLineString(arrayOf(org.locationtech.jts.geom.Coordinate(a.x / 10.0, a.y / 10.0), org.locationtech.jts.geom.Coordinate(b.x / 10.0, b.y / 10.0))) }
+            val measured = g.intersection(f.createMultiLineString(segs.toTypedArray()).buffer(0.2)).area / g.area
+            val c = g.centroid
+            val engine = NarrowSatin.Stats.ruleCoverage.entries.single { (k, _) -> val q = k.split(","); kotlin.math.hypot(q[0].toDouble() - c.x, q[1].toDouble() - c.y) < 0.6 }.value
+            assertEquals(measured, engine, 1e-9)
+        }
+    }
 }
