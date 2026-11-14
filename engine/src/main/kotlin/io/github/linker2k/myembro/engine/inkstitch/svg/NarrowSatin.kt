@@ -548,6 +548,7 @@ object NarrowSatin {
         val made = satinInner(regionMm, thread)
         val c = regionMm.centroid
         Stats.pieceLog.add("%.2f\t%.2f\t%.2f\t%s\t%s".format(c.x, c.y, regionMm.area, if (made != null) "accepted" else "rejected", reasons.distinct().joinToString("; ")))
+        if (made != null && simpleMode) Stats.pieceCoverage["%.2f,%.2f,%.1f".format(c.x, c.y, regionMm.area)] = coverage(regionMm, made)
         return made
     }
 
@@ -781,11 +782,62 @@ object NarrowSatin {
      * SIMPLE with design-level guards (manager decision 2026-11-13): (a) a mirror pair (centroids mirrored about x = 0
      * within 0.5mm, areas within 5%, the harness's pair rule) is satin only if both members are; otherwise both stay on
      * main's path. (b) a satin piece next to (≤ 0.27mm + 0.2mm thread half-width) same-colour fill travel that becomes
-     * uncovered compared with OFF stays on main's path. Re-render until no new piece is denied (≤ 4 rounds).
+     * uncovered compared with OFF stays on main's path. SIMPLE v3 (user decision 2026-11-14): (c) uncovered share >
+     * [maxUncovered]; (d) [mixedSpaces]. Re-render until no new piece is denied (≤ 4 rounds).
      */
+    /** Thread half-width for [coverage]: a 0.4mm thread line (the Stage 8 measurement unit). */
+    const val THREAD_HALF_MM = 0.2
+    /**
+     * SIMPLE v3 (user decision 2026-11-14): a SIMPLE satin piece whose uncovered share is above this goes back to main's
+     * path. Basis: user decision; Stage 8 measured 0 of 754 new satin pieces above it (largest 0.77%), so no change on
+     * the 126 designs. Measurement override SATIN_ALT_MAXUNCOVERED (fraction).
+     */
+    @Volatile var maxUncovered: Double = System.getenv("SATIN_ALT_MAXUNCOVERED")?.toDoubleOrNull() ?: 0.01
+    /** Rule (c): exclusive — exactly [maxUncovered] uncovered stays satin. */
+    fun uncoveredTooHigh(coverage: Double): Boolean = 1 - coverage > maxUncovered + 1e-12
+    /** SIMPLE v3 switch for the mixed-space rule (default on in SIMPLE); SATIN_ALT_NOMIXED=1 turns it off for measurement. */
+    @Volatile var mixedRule: Boolean = System.getenv("SATIN_ALT_NOMIXED") != "1"
+
+    /** Share of [regionMm] covered by the thread area (needle segments buffered by [THREAD_HALF_MM]) of [groups] (px). */
+    fun coverage(regionMm: Geometry, groups: List<StitchGroup>): Double {
+        if (regionMm.area <= 0) return 1.0
+        val lines = groups.flatMap { g -> g.stitches.zipWithNext().filter { (a, b) -> !b.jump && (a.x != b.x || a.y != b.y) }
+            .map { (a, b) -> factory.createLineString(arrayOf(Coordinate(Units.pixelsToMm(a.x), Units.pixelsToMm(a.y)), Coordinate(Units.pixelsToMm(b.x), Units.pixelsToMm(b.y)))) } }
+        if (lines.isEmpty()) return 0.0
+        val thread = UnaryUnionOpHelper.union(lines.chunked(2000).map { factory.createMultiLineString(it.toTypedArray()).buffer(THREAD_HALF_MM) })
+        return org.locationtech.jts.operation.overlayng.OverlayNGRobust.overlay(regionMm, thread, org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION).area / regionMm.area
+    }
+
+    /** One sewn piece for [mixedSpaces]: outline (mm), thread colour, method, and whether SIMPLE made it satin. */
+    data class SpacePiece(val geometry: Geometry, val color: Int, val method: StitchTypeRule.Type, val newSatin: Boolean)
+
+    /**
+     * SIMPLE v3 mixed-space rule (user decision 2026-11-14): pieces of one colour within [SatinCoverage.allowedDistanceMm]
+     * form a connected space (the Stage 8 definition); in a space that holds any TATAMI piece every new satin piece goes
+     * back to main's path. Main's own satin is never touched. Returns the indices of the new satin pieces to revert.
+     */
+    fun mixedSpaces(pieces: List<SpacePiece>): Set<Int> = connectedSpaces(pieces)
+        .filter { idx -> idx.any { pieces[it].method == StitchTypeRule.Type.TATAMI } }
+        .flatMap { idx -> idx.filter { pieces[it].newSatin && pieces[it].method == StitchTypeRule.Type.SATIN } }.toSet()
+
+    /** Connected same-colour spaces (pieces within [SatinCoverage.allowedDistanceMm]) as index lists. */
+    fun connectedSpaces(pieces: List<SpacePiece>): List<List<Int>> {
+        val parent = IntArray(pieces.size) { it }
+        fun find(i: Int): Int { var x = i; while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x] }; return x }
+        val tree = org.locationtech.jts.index.strtree.STRtree()
+        pieces.forEachIndexed { i, p -> tree.insert(Envelope(p.geometry.envelopeInternal).apply { expandBy(SatinCoverage.allowedDistanceMm) }, i) }
+        pieces.forEachIndexed { i, p ->
+            @Suppress("UNCHECKED_CAST") val near = tree.query(p.geometry.envelopeInternal) as List<Int>
+            for (j in near) if (j > i && pieces[j].color == p.color && p.geometry.distance(pieces[j].geometry) <= SatinCoverage.allowedDistanceMm) parent[find(i)] = find(j)
+        }
+        return pieces.indices.groupBy(::find).values.toList()
+    }
+
     fun renderSimple(render: (Experiment, Set<String>) -> VectorArt.Result): VectorArt.Result {
         val off = render(Experiment.OFF, emptySet())
         val offUncovered = uncoveredFillTravel(lastGroups).keys
+        fun geom(part: VectorArt.Part) = io.github.linker2k.myembro.engine.geometry.PolygonRegion.fromPaths(part.paths, io.github.linker2k.myembro.engine.geometry.FillRule.EVEN_ODD).geometry
+        val offTatami = off.parts.filter { it.method == StitchTypeRule.Type.TATAMI && it.paths.isNotEmpty() }.map(::geom).filter { !it.isEmpty && it.area > 0 }
         val deny = HashSet<String>()
         var on = render(Experiment.ON, deny)
         repeat(4) {
@@ -811,6 +863,24 @@ object NarrowSatin {
                 for ((part, g) in satinParts) if (part.thread.color == color && g.distance(seg) <= SatinCoverage.allowedDistanceMm + 0.2) {
                     val c = g.centroid
                     accepted.filter { (x, y, _) -> hypot(x - c.x, y - c.y) < 0.6 }.forEach { (x, y, a) -> newDeny += "%.2f,%.2f,%.1f".format(x, y, a) }
+                }
+            }
+            // (c) SIMPLE v3: uncovered share above [maxUncovered]
+            for ((x, y, area) in accepted) {
+                val key = "%.2f,%.2f,%.1f".format(x, y, area)
+                val cov = Stats.pieceCoverage[key] ?: continue
+                if (uncoveredTooHigh(cov)) { newDeny += key; Stats.v3Log += "coverage\t$key\t%.4f".format(cov) }
+            }
+            // (d) SIMPLE v3: new satin in a connected same-colour space that holds tatami
+            if (mixedRule) {
+                val pieces = on.parts.filter { it.paths.isNotEmpty() && it.method != StitchTypeRule.Type.RUNNING }
+                    .map { it to geom(it) }.filter { !it.second.isEmpty && it.second.area > 0 }
+                    .map { (part, g) -> SpacePiece(g, part.thread.color, part.method, part.method == StitchTypeRule.Type.SATIN &&
+                        offTatami.any { o -> o.centroid.distance(g.centroid) < 0.3 && abs(o.area - g.area) < 0.05 * g.area }) }
+                for (i in mixedSpaces(pieces)) {
+                    val c = pieces[i].geometry.centroid; val a = pieces[i].geometry.area
+                    accepted.filter { (x, y, a2) -> hypot(x - c.x, y - c.y) < 0.6 && abs(a2 - a) < 0.05 * a }
+                        .forEach { (x, y, a2) -> val key = "%.2f,%.2f,%.1f".format(x, y, a2); if (newDeny.add(key)) Stats.v3Log += "mixed\t$key\t%06x".format(pieces[i].color and 0xFFFFFF) }
                 }
             }
             if (!deny.addAll(newDeny)) return on
@@ -851,7 +921,11 @@ object NarrowSatin {
         /** SATIN_ALT_BANDLOG=1: also record main's RegionSatin (constant width) attempts, source "off"; measurement only. */
         val logOff: Boolean = System.getenv("SATIN_ALT_BANDLOG") == "1"
         val bands = java.util.Collections.synchronizedList(mutableListOf<Band>())
-        fun reset() { angles.clear(); bands.clear(); simpleLog.clear(); pieceLog.clear(); mixedPieces = 0; jumpRuleTatami = 0; jumpKeptPieces = 0; splitUndone = 0; splitWithJumps = 0 }
+        /** SIMPLE: covered share per accepted piece (key "x,y,area" as [pieceKey]); measurement + rule (c). */
+        val pieceCoverage = java.util.concurrent.ConcurrentHashMap<String, Double>()
+        /** SIMPLE v3 denials: rule, piece key, value. Not cleared by [reset] (renderSimple resets between rounds). */
+        val v3Log = java.util.Collections.synchronizedList(mutableListOf<String>())
+        fun reset() { pieceCoverage.clear(); angles.clear(); bands.clear(); simpleLog.clear(); pieceLog.clear(); mixedPieces = 0; jumpRuleTatami = 0; jumpKeptPieces = 0; splitUndone = 0; splitWithJumps = 0 }
         fun record(sections: List<StrokeToSatin.Section>) {
             if (sections.size < 2) return
             val rows = sections.map { s ->

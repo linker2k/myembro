@@ -515,7 +515,7 @@ object SatinAltMeasure {
                     // SATIN_ALT_GUARD=1: ON through NarrowSatin.renderGuarded (shapes that add jumps stay OFF).
                     val guard = System.getenv("SATIN_ALT_GUARD") == "1" && mode == NarrowSatin.Experiment.ON
                     var shapesOn: Set<Int>? = null
-                    NarrowSatin.Stats.reset()
+                    NarrowSatin.Stats.reset(); NarrowSatin.Stats.v3Log.clear()
                     val simpleGuard = System.getenv("SATIN_ALT_SIMPLEGUARD") == "1" && mode == NarrowSatin.Experiment.ON
                     var denied: Set<String> = emptySet()
                     val r = if (simpleGuard) NarrowSatin.renderSimple { m, deny -> NarrowSatin.Stats.reset(); denied = deny.toSet()
@@ -538,6 +538,12 @@ object SatinAltMeasure {
                     val c = VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = if (guard && shapesOn!!.isEmpty()) NarrowSatin.Experiment.OFF else mode,
                         narrowShapes = shapesOn, captureRegions = true, narrowDeny = denied)
                     val m = metrics(r, c, hoop)
+                    // Connected same-colour spaces holding satin and tatami (Stage 8 definition), and SIMPLE v3 denials.
+                    val sp = c.parts.filter { it.paths.isNotEmpty() && it.method != StitchTypeRule.Type.RUNNING }
+                        .map { it to PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }.filter { !it.second.isEmpty && it.second.area > 0 }
+                        .map { (part, g) -> NarrowSatin.SpacePiece(g, part.thread.color, part.method, false) }
+                    val mixedSpaces = NarrowSatin.connectedSpaces(sp).count { idx -> idx.any { sp[it].method == StitchTypeRule.Type.SATIN } && idx.any { sp[it].method == StitchTypeRule.Type.TATAMI } }
+                    val v3 = NarrowSatin.Stats.v3Log.toList()
                     // Needle-down length beyond the block (source footprint + SatinCoverage tolerance 0.27mm).
                     val allowed = VectorArt.footprintMm(art, width).buffer(SatinCoverage.allowedDistanceMm)
                     var outsideLen = 0.0
@@ -546,7 +552,10 @@ object SatinAltMeasure {
                     put(mode.name, JsonObject(m + ("render_ms" to JsonPrimitive(ms)) + ruleCounts.mapValues { JsonPrimitive(it.value) } +
                         ("travel_outside_mm" to JsonPrimitive("%.2f".format(outsideLen).toDouble())) + ("strict_jumps" to JsonPrimitive(strict)) +
                         ("travel_total_mm" to JsonPrimitive("%.2f".format(travelTotal).toDouble())) + ("travel_uncovered_mm" to JsonPrimitive("%.2f".format(travelUncovered).toDouble())) +
-                        ("band_pieces_sewn" to JsonPrimitive(sewnBands.size)) + ("not_band_pieces" to JsonPrimitive(notBand))))
+                        ("band_pieces_sewn" to JsonPrimitive(sewnBands.size)) + ("not_band_pieces" to JsonPrimitive(notBand)) +
+                        ("mixed_spaces" to JsonPrimitive(mixedSpaces)) + ("v3_denied_mixed" to JsonPrimitive(v3.count { it.startsWith("mixed") })) +
+                        ("v3_denied_coverage" to JsonPrimitive(v3.count { it.startsWith("coverage") })) +
+                        ("min_piece_coverage" to JsonPrimitive("%.4f".format(NarrowSatin.Stats.pieceCoverage.values.minOrNull() ?: 1.0).toDouble()))))
                     val pes = PesWriter.write(PesWriter.prepareForOutput(r.pattern), PesWriteSettings(hoop = HoopSpec.H130x180))
                     File(out, "$key-${mode.name}.pes").writeBytes(pes)
                     if (System.getenv("SATIN_ALT_PNG") != "0") png(PesReader.read(pes), File(out, "$key-${mode.name}.png"))
