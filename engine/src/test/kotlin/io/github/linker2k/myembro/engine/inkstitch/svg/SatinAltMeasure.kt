@@ -242,8 +242,10 @@ object SatinAltMeasure {
                 val oc = o.g.centroid
                 val eng = engLog.entries.filter { (_, l) -> kotlin.math.hypot(l[0].toDouble() - oc.x, l[1].toDouble() - oc.y) < 0.3 && kotlin.math.abs(l[2].toDouble() - o.g.area) < 0.05 * o.g.area }
                 val mainSatin = o.part.method == StitchTypeRule.Type.SATIN
-                if (over.isEmpty() && !mainSatin && eng.none { it.value[3] == "accepted" }) return@mapNotNull null
-                val engKey = eng.firstOrNull()?.key
+                // ruleCoverage/v3Log persist across renderSimple rounds (pieceLog is reset between rounds).
+                val ruleKey = NarrowSatin.Stats.ruleCoverage.keys.firstOrNull { k -> val q = k.split(","); kotlin.math.hypot(q[0].toDouble() - oc.x, q[1].toDouble() - oc.y) < 0.3 && kotlin.math.abs(q[2].toDouble() - o.g.area) < 0.05 * o.g.area + 0.05 }
+                if (over.isEmpty() && !mainSatin && ruleKey == null && eng.none { it.value[3] == "accepted" }) return@mapNotNull null
+                val engKey = ruleKey ?: eng.firstOrNull()?.key
                 val reason = when {
                     over.isNotEmpty() -> "satin"
                     engKey != null && engKey in v3Deny -> "denied:" + v3Deny.getValue(engKey)
@@ -297,6 +299,7 @@ object SatinAltMeasure {
                 put("id", key); put("min_mm", JsonArray(listOf(JsonPrimitive(minX), JsonPrimitive(minY))))
                 put("off_tatami", JsonArray(offTatami.map { row(off, it) }))
                 put("src", JsonArray(srcRows.map { it.second }))
+                put("v3_log", JsonArray(NarrowSatin.Stats.v3Log.map { JsonPrimitive(it) }))
                 put("engine_cov", JsonArray(NarrowSatin.Stats.pieceCoverage.map { (k, v) -> JsonPrimitive("$k=%.5f".format(v)) }))
                 put("v2_satin_spaces", JsonArray(spaces))
             }
