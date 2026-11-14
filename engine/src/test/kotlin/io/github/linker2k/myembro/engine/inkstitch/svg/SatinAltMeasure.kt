@@ -198,7 +198,7 @@ object SatinAltMeasure {
     private fun coverage(input: File, out: File, ids: List<String>) {
         out.mkdirs()
         for (key in ids) {
-            val done = File(out, "$key.cov.json"); if (done.isFile) { println("SKIP $key"); continue }
+            val done = File(out, "$key.cov3.json"); if (done.isFile) { println("SKIP $key"); continue }
             val c = loadCase(input, key)
             val off = VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, captureRegions = true)
             var denied: Set<String> = emptySet()
@@ -224,8 +224,28 @@ object SatinAltMeasure {
                 put("bbox_px", JsonArray(listOf(px(e.minX, minX), px(e.minY, minY), px(e.maxX, minX), px(e.maxY, minY)).map { JsonPrimitive("%.0f".format(it).toDouble()) }))
             }
             val offTatami = offP.filter { it.part.method == StitchTypeRule.Type.TATAMI }
-            val newSatin = v2P.filter { p -> p.part.method == StitchTypeRule.Type.SATIN && offTatami.any { o ->
-                o.g.centroid.distance(p.g.centroid) < 0.3 && kotlin.math.abs(o.g.area - p.g.area) < 0.05 * p.g.area } }
+            // Source-region coverage (user correction 2026-11-14): denominator = the OFF tatami piece (main's emit region);
+            // numerator = that region ∩ thread area of every satin part sewn over it (a part is "over" a source piece when
+            // more than half of the part's area lies inside it; several parts = union of their stitches).
+            val v2Satin = v2P.filter { it.part.method == StitchTypeRule.Type.SATIN }
+            fun inter(a: org.locationtech.jts.geom.Geometry, b: org.locationtech.jts.geom.Geometry) =
+                org.locationtech.jts.operation.overlayng.OverlayNGRobust.overlay(a, b, org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION)
+            val srcRows = offTatami.mapNotNull { o ->
+                val over = v2Satin.filter { p -> p.g.envelopeInternal.intersects(o.g.envelopeInternal) && inter(p.g, o.g).area > 0.5 * p.g.area }
+                if (over.isEmpty()) return@mapNotNull null
+                val lines = over.flatMap { v2.regionPatterns[it.part.regionId]?.let(::needleLines).orEmpty() }
+                val covered = if (lines.isEmpty()) 0.0 else inter(o.g, threadArea(lines)).area
+                val e = o.g.envelopeInternal; val cc = o.g.centroid.coordinate
+                over to buildJsonObject {
+                    put("color", "%06x".format(o.part.thread.color and 0xFFFFFF))
+                    put("px", "%.0f".format(px(cc.x, minX)).toDouble()); put("py", "%.0f".format(px(cc.y, minY)).toDouble())
+                    put("bbox_px", JsonArray(listOf(px(e.minX, minX), px(e.minY, minY), px(e.maxX, minX), px(e.maxY, minY)).map { JsonPrimitive("%.0f".format(it).toDouble()) }))
+                    put("area_src", "%.3f".format(o.g.area).toDouble()); put("area_satin", "%.3f".format(over.sumOf { it.g.area }).toDouble())
+                    put("satin_parts", over.size); put("uncovered_mm2", "%.4f".format(o.g.area - covered).toDouble())
+                    put("cov", "%.5f".format(covered / o.g.area).toDouble())
+                }
+            }
+            val newSatin = srcRows.flatMap { it.first }.toSet()
             // (B) union-find over v2 pieces of one colour within the coverage tolerance.
             val parent = IntArray(v2P.size) { it }
             fun find(i: Int): Int { var x = i; while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x] }; return x }
@@ -250,10 +270,11 @@ object SatinAltMeasure {
             val rowJ = buildJsonObject {
                 put("id", key); put("min_mm", JsonArray(listOf(JsonPrimitive(minX), JsonPrimitive(minY))))
                 put("off_tatami", JsonArray(offTatami.map { row(off, it) }))
-                put("v2_new_satin", JsonArray(newSatin.map { row(v2, it) }))
+                put("v3_src", JsonArray(srcRows.map { it.second }))
+                put("engine_cov", JsonArray(NarrowSatin.Stats.pieceCoverage.map { (k, v) -> JsonPrimitive("$k=%.5f".format(v)) }))
                 put("v2_satin_spaces", JsonArray(spaces))
             }
-            done.writeText(rowJ.toString() + "\n"); println("COV $key off_tatami ${offTatami.size} new_satin ${newSatin.size} satin_spaces ${spaces.size}"); System.out.flush()
+            done.writeText(rowJ.toString() + "\n"); println("COV $key off_tatami ${offTatami.size} src_pieces ${srcRows.size} new_satin ${newSatin.size} satin_spaces ${spaces.size}"); System.out.flush()
         }
     }
 
