@@ -189,6 +189,75 @@ object SatinAltMeasure {
     }
 
     /**
+     * Stage 8 measurement (user 11-14), no rule change. Per case writes <out>/<id>.cov.json (skips existing):
+     * (A) coverage of a piece = area(piece ∩ thread area of that piece's own stitches, 0.2mm half-width) ÷ piece area,
+     *     for every OFF TATAMI piece and for every v2 SATIN piece that was TATAMI under OFF (centroid < 0.3mm, area ±5%);
+     * (B) v2 connected spaces: same thread colour, pieces within SatinCoverage.allowedDistanceMm, SATIN/TATAMI mix.
+     * v2 = SIMPLE + SIMPLEGUARD (env SATIN_ALT_SIMPLE=1), the run126s3 setting.
+     */
+    private fun coverage(input: File, out: File, ids: List<String>) {
+        out.mkdirs()
+        for (key in ids) {
+            val done = File(out, "$key.cov.json"); if (done.isFile) { println("SKIP $key"); continue }
+            val c = loadCase(input, key)
+            val off = VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, captureRegions = true)
+            var denied: Set<String> = emptySet()
+            NarrowSatin.renderSimple { m, deny -> NarrowSatin.Stats.reset(); denied = deny.toSet()
+                VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = m, narrowDeny = deny) }
+            val v2 = VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = NarrowSatin.Experiment.ON, narrowDeny = denied, captureRegions = true)
+            val minX = v2.pattern.stitches.minOf { it.x } / 10.0; val minY = v2.pattern.stitches.minOf { it.y } / 10.0
+            fun px(v: Double, m: Double) = (v - m + 4.0) * 16
+            data class P(val part: VectorArt.Part, val g: org.locationtech.jts.geom.Geometry)
+            fun pieces(r: VectorArt.Result) = r.parts.filter { it.paths.isNotEmpty() && it.method != StitchTypeRule.Type.RUNNING }
+                .map { P(it, PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry) }.filter { !it.g.isEmpty && it.g.area > 0 }
+            fun cov(r: VectorArt.Result, p: P): Double {
+                val lines = r.regionPatterns[p.part.regionId]?.let(::needleLines).orEmpty()
+                if (lines.isEmpty()) return 0.0
+                return org.locationtech.jts.operation.overlayng.OverlayNGRobust.overlay(p.g, threadArea(lines), org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION).area / p.g.area
+            }
+            val offP = pieces(off); val v2P = pieces(v2)
+            fun row(r: VectorArt.Result, p: P) = buildJsonObject {
+                val e = p.g.envelopeInternal; val cc = p.g.centroid.coordinate
+                put("area", "%.2f".format(p.g.area).toDouble()); put("cov", "%.4f".format(cov(r, p)).toDouble())
+                put("color", "%06x".format(p.part.thread.color and 0xFFFFFF))
+                put("px", "%.0f".format(px(cc.x, minX)).toDouble()); put("py", "%.0f".format(px(cc.y, minY)).toDouble())
+                put("bbox_px", JsonArray(listOf(px(e.minX, minX), px(e.minY, minY), px(e.maxX, minX), px(e.maxY, minY)).map { JsonPrimitive("%.0f".format(it).toDouble()) }))
+            }
+            val offTatami = offP.filter { it.part.method == StitchTypeRule.Type.TATAMI }
+            val newSatin = v2P.filter { p -> p.part.method == StitchTypeRule.Type.SATIN && offTatami.any { o ->
+                o.g.centroid.distance(p.g.centroid) < 0.3 && kotlin.math.abs(o.g.area - p.g.area) < 0.05 * p.g.area } }
+            // (B) union-find over v2 pieces of one colour within the coverage tolerance.
+            val parent = IntArray(v2P.size) { it }
+            fun find(i: Int): Int { var x = i; while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x] }; return x }
+            val tree = org.locationtech.jts.index.strtree.STRtree()
+            v2P.forEachIndexed { i, p -> tree.insert(p.g.envelopeInternal.copy().apply { expandBy(SatinCoverage.allowedDistanceMm) }, i) }
+            v2P.forEachIndexed { i, p ->
+                @Suppress("UNCHECKED_CAST") val near = tree.query(p.g.envelopeInternal) as List<Int>
+                for (j in near) if (j > i && v2P[j].part.thread.color == p.part.thread.color && p.g.distance(v2P[j].g) <= SatinCoverage.allowedDistanceMm)
+                    parent[find(i)] = find(j)
+            }
+            val spaces = v2P.indices.groupBy(::find).values.map { idx ->
+                val sat = idx.filter { v2P[it].part.method == StitchTypeRule.Type.SATIN }; val tat = idx.filter { v2P[it].part.method == StitchTypeRule.Type.TATAMI }
+                val big = idx.maxBy { v2P[it].g.area }; val cc = v2P[big].g.centroid.coordinate
+                buildJsonObject {
+                    put("color", "%06x".format(v2P[big].part.thread.color and 0xFFFFFF)); put("pieces", idx.size)
+                    put("satin_pieces", sat.size); put("tatami_pieces", tat.size)
+                    put("satin_mm2", "%.2f".format(sat.sumOf { v2P[it].g.area }).toDouble()); put("tatami_mm2", "%.2f".format(tat.sumOf { v2P[it].g.area }).toDouble())
+                    put("new_satin_pieces", sat.count { v2P[it] in newSatin })
+                    put("px", "%.0f".format(px(cc.x, minX)).toDouble()); put("py", "%.0f".format(px(cc.y, minY)).toDouble())
+                }
+            }.filter { it.getValue("satin_pieces").jsonPrimitive.int > 0 }
+            val rowJ = buildJsonObject {
+                put("id", key); put("min_mm", JsonArray(listOf(JsonPrimitive(minX), JsonPrimitive(minY))))
+                put("off_tatami", JsonArray(offTatami.map { row(off, it) }))
+                put("v2_new_satin", JsonArray(newSatin.map { row(v2, it) }))
+                put("v2_satin_spaces", JsonArray(spaces))
+            }
+            done.writeText(rowJ.toString() + "\n"); println("COV $key off_tatami ${offTatami.size} new_satin ${newSatin.size} satin_spaces ${spaces.size}"); System.out.flush()
+        }
+    }
+
+    /**
      * Needle-down moves outside the source (user rule 11-12: travel only inside shapes, jumps across gaps):
      * total length (mm) of STITCH→STITCH segments beyond footprint + [SatinCoverage.allowedDistanceMm], OFF and ON.
      * Writes <out>/<id>.travel.json per case; skips existing.
@@ -283,6 +352,7 @@ object SatinAltMeasure {
     }
 
     @JvmStatic fun main(args: Array<String>) {
+        if (args[0] == "coverage") { coverage(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "cellcheck") { // cellcheck <pes-dir> <out.json> <ids>: SewoutCheck cell peak of saved OFF/ON PES (no re-render)
             val hoops = Json.parseToJsonElement(File("tools/samples/catalog.json").readText()).jsonObject.getValue("designs").jsonArray
                 .associate { it.jsonObject.getValue("id").jsonPrimitive.content to it.jsonObject.getValue("hoopMm").jsonArray.map { v -> v.jsonPrimitive.int } }

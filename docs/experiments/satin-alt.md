@@ -546,6 +546,38 @@ Blockers when the saved 130×180 PES are re-read with the default SE400 machine 
 **User decision 2026-11-13:** the SIMPLE v2 jump increase is accepted — +1.4 strict same-colour jumps per design
 (2717 → 2897 over 126 designs, mean 21.56 → 22.99). No SE400 sew-out files are made yet (separate decision pending).
 
+### Stage 8: piece coverage and mixed connected spaces (user 2026-11-14, measurement only)
+
+No rule or default changed. `SatinAltMeasure coverage` re-renders OFF and v2 (SIMPLE + SIMPLEGUARD, engine as f32f60cf)
+for the 126 designs; `tools/experiments/satin_alt_coverage_summary.py` → `satin-alt/coverage-v2.tsv` (one row per v2
+satin piece that was tatami under OFF) and `satin-alt/mixed-space-v2.tsv`.
+
+(A) Coverage = piece area covered by the thread area (0.2mm half-width) of the piece's own stitches ÷ piece area.
+Basis = every OFF tatami piece (successful fills).
+
+| distribution | pieces | mm² | p1 | p5 | p10 | p50 | min |
+|---|---|---|---|---|---|---|---|
+| OFF tatami (basis) | 2832 | 398661.1 | 0.9978 | 0.9993 | 0.9997 | 1.0000 | 0.9924 |
+| v2 satin, was tatami | 754 | 27606.5 | 0.9937 | 0.9953 | 0.9960 | 0.9980 | 0.9923 |
+
+| candidate limit | value | satin pieces below (back to fill) | mm² | designs |
+|---|---|---|---|---|
+| basis p1 | 0.9978 | 320 (42.4%) | 8534.5 (30.9%) | 52 |
+| basis p5 | 0.9993 | 652 (86.5%) | 23849.1 (86.4%) | 69 |
+| basis p10 | 0.9997 | 715 (94.8%) | 26275.2 (95.2%) | 73 |
+
+Red-circle pieces (`satin-alt-v2-issues.tsv`): F-sheet fans #1–3, tiger #3, c19 #3, c29 #5 are below every limit; c29 #1–3
+(fork seam, the folded inner petals) pass p1 and fail p5/p10; tiger #1–2, c19 #1–2 and c29 #4 are not v2-new satin
+pieces. Both distributions sit within 0.8% of full cover. The satin median (0.9980) is at the fill p1, so any fill-based
+limit sends back the good pieces with the problem ones (all 21 c29 petals included at p5). By this measurement, coverage
+does not separate the problem pieces.
+
+(B) Connected spaces in v2 = same thread colour, pieces within `SatinCoverage` 0.27mm (union of touching pieces); only
+spaces holding satin are counted. Mixed (satin + tatami): **20 of 903 spaces (2.2%) in 10 designs**, satin 1510.3 of
+76290.8mm² (2.0%), tatami 2809.7mm² in those spaces; 15 of them (8 designs, satin 270.9mm²) hold v2-new satin, the rest
+are main's own satin next to tatami. Largest: 20-baby-trex #003822 841.6 satin / 53.1 tatami, tiger #d15c00 253.0 / 5.9,
+c07 #00673e 71.7 / 23.0, c02 #ba9800 69.1 / 437.9 (full list with preview px in `mixed-space-v2.tsv`).
+
 ## 5. Fork basis: Ink/Stitch fonts (embroidery-fonts c7e3a05, read-only)
 
 Tool: `FontBranchMeasure` (`./gradlew :engine:fontBranchMeasure -PmeasureArgs="<fonts/src> <out.tsv>"`), output
