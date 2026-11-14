@@ -552,8 +552,18 @@ object NarrowSatin {
         return made
     }
 
+    /**
+     * Measurement only (fork recheck, user request 2026-11-14): pieces (keys "x,y,area" as [pieceKey] with 2/2/1 digits)
+     * built with the stage 2–5 fork-split path inside a SIMPLE render — no one-stroke test and no band filter; the band
+     * result, joints and sections are recorded in [Stats.forkProbe]. Empty = no effect.
+     */
+    @Volatile var forkAllow: Set<String> = emptySet()
+
     private fun satinInner(regionMm: Polygon, thread: EmbThread): List<StitchGroup>? {
-        if (simpleMode) {
+        val probeKey = "%.2f,%.2f,%.1f".format(regionMm.centroid.x, regionMm.centroid.y, regionMm.area)
+        val forkProbe = simpleMode && probeKey in forkAllow
+        val bandFilter = bandFilter && !forkProbe
+        if (simpleMode && !forkProbe) {
             val (chain, why) = simpleChain(regionMm, centerlines(regionMm))
             Stats.simpleLog.add("%.1f\t%.1f\t%.1f\t%s".format(regionMm.centroid.x, regionMm.centroid.y, regionMm.area, why))
             if (chain == null) { dbg { "simple: $why" }; reasons += "one-stroke: $why"; return null }
@@ -563,7 +573,7 @@ object NarrowSatin {
         }
         if (debug) current = regionMm.centroid.let { "[%.1f,%.1f a=%.1f]".format(it.x, it.y, regionMm.area) }
         dbg { "satin entry widths=" + StitchTypeRule.widths(regionMm, 1.0).let { "max %.3f median %.3f centerline %.2f".format(it.maxMm, it.medianMm, it.centerlineMm) } }
-        val traced = (if (simpleMode) simpleLine?.let { listOf(it) } else null) ?: centerlines(regionMm).ifEmpty { dbg { "no centerline" }; return null }
+        val traced = (if (simpleMode && !forkProbe) simpleLine?.let { listOf(it) } else null) ?: centerlines(regionMm).ifEmpty { dbg { "no centerline" }; return null }
         jumpRuleHit = false
         for ((phase, reversed) in VARIANTS) {
             usedJump = false
@@ -581,6 +591,8 @@ object NarrowSatin {
                     worst.maxOfOrNull { it.widthMax } ?: 0.0, worst.maxOfOrNull { it.widthP90 } ?: 0.0, worst.minOfOrNull { it.curveRatioP10 } ?: Double.POSITIVE_INFINITY)
                 if (bandFilter && !band) { dbg { "not a band: $worst" }
                     reasons += "band: turn %.1f ratio %.2f normal %.1f win5 %.1f".format(worst.maxOf { it.turnP90 }, worst.maxOf { it.ratioP90 }, worst.maxOf { it.normalP90 }, worst.maxOf { it.turnWin5Max }); continue }
+                if (forkProbe) Stats.forkProbe[probeKey] = "band=${if (band) 1 else 0}\tjoints=${joints.size}\tsections=${lastSections.size}\tlines=${lines.size}\t" +
+                    "normal=%.1f ratio=%.2f turn=%.1f".format(worst.maxOfOrNull { it.normalP90 } ?: 0.0, worst.maxOfOrNull { it.ratioP90 } ?: 0.0, worst.maxOfOrNull { it.turnP90 } ?: 0.0)
                 dbg { "variant phase=$phase reversed=$reversed" }; Stats.record(lastSections); if (usedJump) Stats.jumpKeptPieces++
                 return made.map { g -> g.copy(stitches = g.stitches.map { st -> st.copy(tags = st.tags + "myembro.satin") }) }
             }
@@ -944,9 +956,11 @@ object NarrowSatin {
         val bands = java.util.Collections.synchronizedList(mutableListOf<Band>())
         /** SIMPLE: covered share per accepted piece (key "x,y,area" as [pieceKey]); measurement + rule (c). */
         val pieceCoverage = java.util.concurrent.ConcurrentHashMap<String, Double>()
+        /** [forkAllow] pieces built with the fork-split path: band pass, joints, sections, centerline lines, band values. */
+        val forkProbe = java.util.concurrent.ConcurrentHashMap<String, String>()
         /** SIMPLE v3 denials: rule, piece key, value. Not cleared by [reset] (renderSimple resets between rounds). */
         val v3Log = java.util.Collections.synchronizedList(mutableListOf<String>())
-        fun reset() { pieceCoverage.clear(); angles.clear(); bands.clear(); simpleLog.clear(); pieceLog.clear(); mixedPieces = 0; jumpRuleTatami = 0; jumpKeptPieces = 0; splitUndone = 0; splitWithJumps = 0 }
+        fun reset() { forkProbe.clear(); pieceCoverage.clear(); angles.clear(); bands.clear(); simpleLog.clear(); pieceLog.clear(); mixedPieces = 0; jumpRuleTatami = 0; jumpKeptPieces = 0; splitUndone = 0; splitWithJumps = 0 }
         fun record(sections: List<StrokeToSatin.Section>) {
             if (sections.size < 2) return
             val rows = sections.map { s ->

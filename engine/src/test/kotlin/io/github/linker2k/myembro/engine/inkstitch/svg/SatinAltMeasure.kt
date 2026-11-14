@@ -300,6 +300,45 @@ object SatinAltMeasure {
                 put("engine_cov", JsonArray(NarrowSatin.Stats.pieceCoverage.map { (k, v) -> JsonPrimitive("$k=%.5f".format(v)) }))
                 put("v2_satin_spaces", JsonArray(spaces))
             }
+            // SATIN_ALT_FORKS=1 (fork recheck, user request 2026-11-14): pieces that failed the one-stroke test are built with
+            // the stage 2–5 fork-split path inside the same v4 render (other pieces unchanged); per piece: source coverage,
+            // band test, joints, mixed space. Writes <id>.forks.json and <id>-FORK.pes.
+            if (System.getenv("SATIN_ALT_FORKS") == "1") {
+                val forks = engLog.values.filter { it[3] == "rejected" && it.getOrElse(4) { "" }.contains("one-stroke") }
+                val keys = forks.flatMap { l -> val a = l[2].toDouble(); listOf(a - 0.005, a, a + 0.005).map { "%s,%s,%.1f".format(l[0], l[1], it) } }.toSet()
+                NarrowSatin.forkAllow = keys; NarrowSatin.Stats.reset()
+                val fr = try { VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = NarrowSatin.Experiment.ON, narrowDeny = denied, captureRegions = true) }
+                    finally { NarrowSatin.forkAllow = emptySet() }
+                val probe = NarrowSatin.Stats.forkProbe.toMap(); val frLog = NarrowSatin.Stats.pieceLog.toList().map { it.split("\t") }
+                val frP = pieces(fr); val frSatin = frP.filter { it.part.method == StitchTypeRule.Type.SATIN }
+                val sp = frP.map { NarrowSatin.SpacePiece(it.g, it.part.thread.color, it.part.method, false) }
+                val spaceOf = HashMap<Int, List<Int>>(); NarrowSatin.connectedSpaces(sp).forEach { idx -> idx.forEach { spaceOf[it] = idx } }
+                val rowsF = forks.mapNotNull { l ->
+                    val fx = l[0].toDouble(); val fy = l[1].toDouble(); val fa = l[2].toDouble()
+                    val o = offP.firstOrNull { kotlin.math.hypot(it.g.centroid.x - fx, it.g.centroid.y - fy) < 0.3 && kotlin.math.abs(it.g.area - fa) < 0.05 * fa } ?: return@mapNotNull null
+                    val over = frSatin.filter { p -> p.g.envelopeInternal.intersects(o.g.envelopeInternal) && inter(p.g, o.g).area > 0.5 * p.g.area }
+                    val lines = over.flatMap { fr.regionPatterns[it.part.regionId]?.let(::needleLines).orEmpty() }
+                    val covered = if (lines.isEmpty()) 0.0 else inter(o.g, threadArea(lines)).area
+                    val pr = probe.entries.firstOrNull { (k, _) -> val q = k.split(","); kotlin.math.hypot(q[0].toDouble() - fx, q[1].toDouble() - fy) < 0.05 }?.value
+                    val why = frLog.lastOrNull { kotlin.math.hypot(it[0].toDouble() - fx, it[1].toDouble() - fy) < 0.05 }
+                    val mixed = over.any { p -> spaceOf[frP.indexOf(p)].orEmpty().any { frP[it].part.method == StitchTypeRule.Type.TATAMI } }
+                    val cc = o.g.centroid.coordinate; val e = o.g.envelopeInternal
+                    buildJsonObject {
+                        put("color", "%06x".format(o.part.thread.color and 0xFFFFFF)); put("area_src", "%.3f".format(o.g.area).toDouble())
+                        put("px", "%.0f".format(px(cc.x, minX)).toDouble()); put("py", "%.0f".format(px(cc.y, minY)).toDouble())
+                        put("bbox_px", JsonArray(listOf(px(e.minX, minX), px(e.minY, minY), px(e.maxX, minX), px(e.maxY, minY)).map { JsonPrimitive("%.0f".format(it).toDouble()) }))
+                        put("origin", if (o.part.method == StitchTypeRule.Type.SATIN) "main" else "new"); put("v4", "tatami")
+                        put("one_stroke_reason", l.getOrElse(4) { "" }.take(200))
+                        put("fork_built", over.isNotEmpty()); put("fork_parts", over.size)
+                        put("uncovered_fork", if (over.isEmpty()) JsonNull else JsonPrimitive("%.5f".format(1 - covered / o.g.area).toDouble()))
+                        put("probe", pr ?: ""); put("fork_mixed", mixed)
+                        put("fork_reason", if (over.isNotEmpty()) "satin" else why?.getOrElse(4) { "" }?.take(200) ?: "not offered")
+                    }
+                }
+                File(out, "$key.forks.json").writeText(buildJsonObject { put("id", key); put("min_mm", JsonArray(listOf(JsonPrimitive(minX), JsonPrimitive(minY)))); put("forks", JsonArray(rowsF)) }.toString() + "\n")
+                File(out, "$key-FORK.pes").writeBytes(PesWriter.write(PesWriter.prepareForOutput(fr.pattern), PesWriteSettings(hoop = HoopSpec.H130x180)))
+                println("FORKS $key ${rowsF.size} pieces, built ${rowsF.count { it.getValue("fork_built").jsonPrimitive.boolean }}"); System.out.flush()
+            }
             // SATIN_ALT_COVPES=1: also save the ON result (captured render; same stitches) for crops.
             if (System.getenv("SATIN_ALT_COVPES") == "1") File(out, "$key-ON.pes").writeBytes(PesWriter.write(PesWriter.prepareForOutput(v2.pattern), PesWriteSettings(hoop = HoopSpec.H130x180)))
             done.writeText(rowJ.toString() + "\n"); println("COV $key off_tatami ${offTatami.size} src_pieces ${srcRows.size} new_satin ${newSatin.size} satin_spaces ${spaces.size}"); System.out.flush()
