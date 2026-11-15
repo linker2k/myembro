@@ -15,6 +15,7 @@ Columns per mode (off_/on_):
   satin_top_max_mm             ON only: longest top-satin segment (len_log, pieces not denied by renderSimple)
   cell05_max, same_point_max, max_stitch_mm (gate), blockers (run)
   denied_mirror/travel/coverage/mixed  ON renderSimple rule denials (v3_log)
+source_run = directory the design JSON resolves to (a merged dir of symlinks gives the original run).
 Designs in ids.txt without a run JSON are listed as failed. Total row: sums; ratios/median over all needles are
 needle-weighted (median = mean of design medians, marked); gate items = worst design. Refuses to overwrite.
 """
@@ -28,7 +29,7 @@ def main():
         sys.exit(f"refusing to overwrite {out}")
     gate = {r["id"]: r for r in json.loads(gatef.read_text())} if gatef.exists() else {}
     ids = idsf.read_text().split()
-    cols = ["design"]
+    cols = ["design", "source_run"]
     for m in ("off", "on"):
         cols += [f"{m}_{k}" for k in ("satin_mm2", "satin_parts", "thread_mm2", "needles", "lt05_ratio", "lt1_ratio", "median_mm",
                                      "per_cm2", "cell05_max", "same_point_max", "max_stitch_mm", "blockers")]
@@ -38,7 +39,7 @@ def main():
         f = run / f"{i}.json"
         if not f.exists() or not (run / f"{i}-ON.pieces.json").exists():
             failed.append(i); continue
-        r = json.loads(f.read_text()); row = {"design": i}
+        r = json.loads(f.read_text()); row = {"design": i, "source_run": f.resolve().parent.name}
         for m, M in (("off", "OFF"), ("on", "ON")):
             p = json.loads((run / f"{i}-{M}.pieces.json").read_text()); a = p["all"]; t = r[M]["thread_area_mm2"]
             g = gate.get(i, {}).get(M, {})
@@ -58,7 +59,7 @@ def main():
                     row[f"denied_{rule}"] = len({l.split("\t")[1] for l in log if l.startswith(rule + "\t")})
         rows.append(row)
     tot = {"design": f"TOTAL ({len(rows)})"}
-    for c in cols[1:]:
+    for c in cols[2:]:
         vals = [r[c] for r in rows if isinstance(r.get(c), (int, float))]
         if not vals:
             tot[c] = ""
@@ -78,7 +79,10 @@ def main():
         fh.write("\t".join(cols) + "\n")
         for r in rows + [tot]:
             fh.write("\t".join(str(r.get(c, "")) for c in cols) + "\n")
-    print("\n".join(f"{c}\t{tot[c]}" for c in cols[1:]))
+    print("\n".join(f"{c}\t{tot[c]}" for c in cols[2:]))
+    src = {}
+    for r in rows: src[r["source_run"]] = src.get(r["source_run"], 0) + 1
+    print("source_run " + " ".join(f"{k}={v}" for k, v in sorted(src.items())))
     print(f"designs {len(rows)}; failed {len(failed)}: {' '.join(failed)}")
 
 
