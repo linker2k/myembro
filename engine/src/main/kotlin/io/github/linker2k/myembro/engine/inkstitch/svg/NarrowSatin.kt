@@ -606,6 +606,10 @@ object NarrowSatin {
             val made = if (forkSplit && lines.size >= 2) forked(regionMm, lines, thread, phase)?.let { checked(regionMm, it) }
                 else single(regionMm, lines, thread, phase)
             if (made != null) {
+                if (simpleMode) {
+                    val (wide, w) = rowWidthRejects(made)
+                    if (wide) { dbg { "row width %.3f".format(w) }; reasons += "width %.3fmm".format(w); captureRejected(regionMm, made, reasons.last()); continue }
+                }
                 val worst = lastSections.mapNotNull { SatinBand.summary(it.left, it.right,
                     it.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) }
                 val band = worst.isEmpty() || worst.all { it.normalP90 <= BAND_NORMAL_P90 && it.ratioP90 <= BAND_RATIO_P90 && it.turnP90 <= BAND_TURN_P90 && it.turnWin5Max <= bandWinLimit }
@@ -667,6 +671,29 @@ object NarrowSatin {
         dbg { "ACCEPTED" }
         logLengths(regionMm, groups)
         return groups
+    }
+
+    /**
+     * D10 (2026-11-16): the satin width limit applies to the final top-satin rows, not only to the seed rungs. A row =
+     * the distance between two consecutive needle points tagged satin_column_edge (one on each rail) of the top layer,
+     * split stitches between them skipped; any other stitch (underlay, travel, connector) breaks the chain. Limit
+     * inclusive: a row of exactly [satinMaxMm] is kept, longer rejects the attempt (reason "width"). Compared in px
+     * against mmToPixels(satinMaxMm) so the boundary is not moved by a mm round trip. Returns (reject, widest row mm).
+     */
+    internal fun rowWidthRejects(groups: List<StitchGroup>): Pair<Boolean, Double> {
+        var widest = 0.0
+        for (g in groups) {
+            var edge: Stitch? = null
+            for (s in g.stitches) {
+                val top = "satin_column" in s.tags && "satin_column_underlay" !in s.tags
+                when {
+                    top && "satin_column_edge" in s.tags -> { edge?.let { e -> widest = maxOf(widest, hypot(s.x - e.x, s.y - e.y)) }; edge = s }
+                    top && s.tags.any { it.endsWith("split_stitch") } -> Unit
+                    else -> edge = null
+                }
+            }
+        }
+        return (widest > Units.mmToPixels(satinMaxMm)) to Units.pixelsToMm(widest)
     }
 
     /** Measurement only (D10 check): longest accepted-candidate segment per stitch class, by the routed stitch tags.

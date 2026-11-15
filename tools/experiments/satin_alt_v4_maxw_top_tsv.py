@@ -8,18 +8,22 @@ Run dirs: main-mode SatinAltMeasure with SATIN_ALT_SPLIT=1 SATIN_ALT_PIECES=1; <
 top = segment whose both ends are tagged satin_column and not satin_column_underlay; underlay = segment ending on a
 satin_column_underlay stitch (zigzag/contour/center underlay and the underlay connector); other = travel and connectors.
 Pieces denied afterwards by renderSimple (v3_log key) are left out; the last line per key wins.
+top_over_limit = top segments > TOP_LIMIT_MM = 7.0 + 2 × √2 × 0.05 = 7.1414mm (7.0mm split stitch plus the
+largest growth from rounding both ends to the PES 0.1mm grid; manager correction 2026-11-16, was 7.1).
 satin_all_max_mm = the earlier satin_max_mm (all needle segments of satin parts in the final pattern, incl. locks).
 Refuses to overwrite.
 """
-import json, sys
+import json, math, sys
 from pathlib import Path
+
+TOP_LIMIT_MM = 7.0 + 2 * math.sqrt(2) * 0.05
 
 
 def main():
     out = Path(sys.argv[1])
     if out.exists():
         sys.exit(f"refusing to overwrite {out}")
-    cols = ["design", "maxw_mm", "split", "satin_pieces_logged", "top_max_mm", "top_over_7_1", "underlay_max_mm", "other_max_mm",
+    cols = ["design", "maxw_mm", "split", "satin_pieces_logged", "top_max_mm", "top_over_limit", "underlay_max_mm", "other_max_mm",
             "satin_all_max_mm", "top_max_key"]
     rows = []
     for d in map(Path, sys.argv[2:]):
@@ -32,7 +36,7 @@ def main():
             keep = {k: v for k, v in last.items() if k not in denied}
             tk = max(keep, key=lambda k: keep[k][0]) if keep else ""
             rows.append({"design": p["id"], "maxw_mm": p["satin_max_mm"], "split": p["split"], "satin_pieces_logged": len(keep),
-                         "top_max_mm": keep[tk][0] if keep else "", "top_over_7_1": sum(v[0] > 7.1 for v in keep.values()),
+                         "top_max_mm": keep[tk][0] if keep else "", "top_over_limit": sum(v[0] > TOP_LIMIT_MM for v in keep.values()),
                          "underlay_max_mm": max((v[1] for v in keep.values()), default=""),
                          "other_max_mm": max((v[2] for v in keep.values()), default=""),
                          "satin_all_max_mm": p["satin"]["max_mm"], "top_max_key": tk})
