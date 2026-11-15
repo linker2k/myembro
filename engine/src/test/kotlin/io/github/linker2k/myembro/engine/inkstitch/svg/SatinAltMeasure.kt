@@ -75,6 +75,73 @@ object SatinAltMeasure {
         return UnaryUnionOp.union(keep.map { it as org.locationtech.jts.geom.Geometry }) ?: factory.createPolygon()
     }
 
+    /** Needle segment lengths in mm (STITCH→STITCH and JUMP-end→STITCH, zero-length excluded, as [needleLines]). */
+    private fun lengthStats(lines: List<LineString>): JsonObject {
+        val l = lines.map { it.length }.sorted()
+        return buildJsonObject {
+            put("n", l.size); put("lt05", l.count { it < 0.5 }); put("lt1", l.count { it < 1.0 })
+            put("median_mm", "%.3f".format(l.getOrElse(l.size / 2) { 0.0 }).toDouble()); put("max_mm", "%.3f".format(l.lastOrNull() ?: 0.0).toDouble())
+        }
+    }
+
+    /**
+     * SATIN_ALT_PIECES=1 (D10 MAXW sweep / step 4 metrics, measurement only): <key>-<mode>.pieces.json with the whole
+     * design's needle-length stats, satin-only stats, and one row per part (key, method, colour, area, max width =
+     * 2 × inscribed radius, own needle-length stats, bbox mm). ON: crops <key>-ON-wide-<n>.png of the satin parts wider
+     * than 6.0mm (StitchTypeRule.SATIN_MAX_MM), widest 3, only that part's stitches at 16px/mm, bbox ± 40px, cyan outline.
+     */
+    private fun writePieces(key: String, mode: NarrowSatin.Experiment, r: VectorArt.Result, c: VectorArt.Result, out: File) {
+        val parts = c.parts.filter { it.paths.isNotEmpty() }.map { it to PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }.filter { !it.second.isEmpty }
+        val satinLines = parts.filter { it.first.method == StitchTypeRule.Type.SATIN }.flatMap { (p, _) -> c.regionPatterns[p.regionId]?.let(::needleLines).orEmpty() }
+        val minXu = r.pattern.stitches.minOf { it.x }.toDouble(); val minYu = r.pattern.stitches.minOf { it.y }.toDouble()
+        val rows = parts.map { (p, g) ->
+            val e = g.envelopeInternal
+            buildJsonObject {
+                put("key", NarrowSatin.pieceKey(g)); put("region", p.regionId); put("method", p.method?.name ?: "NONE")
+                put("color", "%06x".format(p.thread.color and 0xFFFFFF)); put("area", "%.3f".format(g.area).toDouble())
+                put("max_width_mm", "%.3f".format(StitchTypeRule.maxWidth(g)).toDouble())
+                put("bbox_mm", JsonArray(listOf(e.minX, e.minY, e.maxX, e.maxY).map { JsonPrimitive("%.2f".format(it).toDouble()) }))
+                put("stats", lengthStats(c.regionPatterns[p.regionId]?.let(::needleLines).orEmpty()))
+            }
+        }
+        val wide = if (mode != NarrowSatin.Experiment.ON) emptyList() else parts.filter { it.first.method == StitchTypeRule.Type.SATIN }
+            .map { Triple(it.first, it.second, StitchTypeRule.maxWidth(it.second)) }.filter { it.third > StitchTypeRule.SATIN_MAX_MM }.sortedByDescending { it.third }
+        val crops = wide.take(3).mapIndexedNotNull { n, (p, g, w) ->
+            val pat = c.regionPatterns[p.regionId] ?: return@mapIndexedNotNull null
+            val e = g.envelopeInternal
+            // px = (mm − ON minimum + 4) × 16 (ON frame; the run's PES has the same frame shifted by 4mm).
+            fun px(v: Double, mu: Double) = (v - mu / 10.0 + 4.0) * 16
+            val x0 = kotlin.math.floor(px(e.minX, minXu)).toInt() - 40; val y0 = kotlin.math.floor(px(e.minY, minYu)).toInt() - 40
+            val w0 = kotlin.math.ceil(px(e.maxX, minXu)).toInt() + 40 - x0; val h0 = kotlin.math.ceil(px(e.maxY, minYu)).toInt() + 40 - y0
+            val segs = PatternThreadSegments.from(pat, minXu - 40.0 + x0 / 1.6, minYu - 40.0 + y0 / 1.6).toList()
+            val pixels = RealisticThreadRenderer.render(w0, h0, FixedRealisticPreview.dpi, segs,
+                io.github.linker2k.myembro.engine.render.realistic.RealisticThreadRendererTest().rasterizer, pixelsPerSvgUnit = FixedRealisticPreview.svgScale)
+            val img = BufferedImage(w0, h0, BufferedImage.TYPE_INT_RGB); img.setRGB(0, 0, w0, h0, pixels, 0, w0)
+            val g2 = img.createGraphics(); g2.color = java.awt.Color.CYAN; g2.stroke = java.awt.BasicStroke(1.5f)
+            g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+            for (i in 0 until g.numGeometries) { val poly = g.getGeometryN(i) as? org.locationtech.jts.geom.Polygon ?: continue
+                for (ring in listOf(poly.exteriorRing) + (0 until poly.numInteriorRing).map(poly::getInteriorRingN)) {
+                    val path = java.awt.geom.Path2D.Double(); ring.coordinates.forEachIndexed { k, q ->
+                        val x = px(q.x, minXu) - x0; val y = px(q.y, minYu) - y0; if (k == 0) path.moveTo(x, y) else path.lineTo(x, y) }
+                    g2.draw(path) } }
+            g2.dispose()
+            val f = File(out, "$key-ON-wide-$n.png"); if (!f.exists()) ImageIO.write(img, "png", f)
+            buildJsonObject { put("png", f.name); put("key", NarrowSatin.pieceKey(g)); put("max_width_mm", "%.3f".format(w).toDouble())
+                put("px", "%.1f".format(px(g.centroid.x, minXu)).toDouble()); put("py", "%.1f".format(px(g.centroid.y, minYu)).toDouble())
+                put("png_origin_px", JsonArray(listOf(JsonPrimitive(x0), JsonPrimitive(y0)))) }
+        }
+        File(out, "$key-${mode.name}.pieces.json").writeText(buildJsonObject {
+            put("id", key); put("mode", mode.name); put("satin_max_mm", NarrowSatin.satinMaxMm); put("split", NarrowSatin.split); put("gap_ratio", NarrowSatin.gapRatio)
+            put("frame_min_u", JsonArray(listOf(JsonPrimitive(minXu), JsonPrimitive(minYu))))
+            put("all", lengthStats(needleLines(r.pattern))); put("satin", lengthStats(satinLines))
+            put("wide_satin", wide.size); put("crops", JsonArray(crops)); put("parts", JsonArray(rows))
+            // SATIN_ALT_CAPTUREREJ=1: every SIMPLE attempt (key → status, reasons); v3Log = renderSimple denials.
+            put("attempts", JsonArray(NarrowSatin.Stats.attempts.entries.sortedBy { it.key }.map { (k, v) -> buildJsonObject {
+                put("key", k); put("status", v.substringBefore("\t")); put("reason", v.substringAfter("\t", "")) } }))
+            put("v3_log", JsonArray(NarrowSatin.Stats.v3Log.map(::JsonPrimitive)))
+        }.toString() + "\n")
+    }
+
     fun metrics(result: VectorArt.Result, captured: VectorArt.Result, hoop: HoopSpec): JsonObject {
         val p = result.pattern
         // Same-colour moves: a stitch run ends at JUMP/TRIM; the next stitch in the same thread starts a new one.
@@ -680,7 +747,7 @@ object SatinAltMeasure {
                 if (!jf.exists()) jf.writeText(buildJsonObject {
                     put("id", key); put("px_frame", "px = (OFF render mm - OFF render minimum + 4) * 16, same as bbox_px")
                     put("polygon_format", "list of polygons; polygon = [shell ring, hole rings...]; ring = [[x_px, y_px], ...] closed")
-                    put("definition", "v4 SIMPLE candidate built with stitches and rejected (${r.reason.substringBefore(" (")}); geom_src = the piece (main's emit region); stitches = the candidate's needles rounded to 0.1mm, no locks (never added to rejected candidates); geom_covered = src ∩ 0.2mm half-width thread area; geom_uncovered = src − covered")
+                    put("definition", "v4 SIMPLE candidate built with stitches and rejected (${r.reason.substringBefore(" (")}); geom_src = the piece (main's emit region); stitches = NarrowSatin.candidatePattern of the candidate (locks at thread boundaries, 0.1mm units; the set checked() judges); geom_covered = src ∩ 0.2mm half-width thread area; geom_uncovered = src − covered")
                     put("pieces", JsonArray(listOf(buildJsonObject {
                         put("key", r.k); put("color", o?.let { "%06x".format(it.first.thread.color and 0xFFFFFF) } ?: ""); put("reject_reason", r.reason)
                         put("area_src", "%.3f".format(g.area).toDouble()); put("uncovered_mm2", "%.4f".format(unc.area).toDouble()); put("uncovered_pct", "%.3f".format(100 * r.unc!!).toDouble())
@@ -976,6 +1043,7 @@ object SatinAltMeasure {
                     val c = VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = if (guard && shapesOn!!.isEmpty()) NarrowSatin.Experiment.OFF else mode,
                         narrowShapes = shapesOn, captureRegions = true, narrowDeny = denied)
                     val m = metrics(r, c, hoop)
+                    if (System.getenv("SATIN_ALT_PIECES") == "1") writePieces(key, mode, r, c, out)
                     // Connected same-colour spaces holding satin and tatami (Stage 8 definition), and SIMPLE v3 denials.
                     val sp = c.parts.filter { it.paths.isNotEmpty() && it.method != StitchTypeRule.Type.RUNNING }
                         .map { it to PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }.filter { !it.second.isEmpty && it.second.area > 0 }

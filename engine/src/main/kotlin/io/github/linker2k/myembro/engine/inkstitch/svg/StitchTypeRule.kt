@@ -65,6 +65,9 @@ object StitchTypeRule {
         validate:((List<io.github.linker2k.myembro.engine.inkstitch.stitch_plan.StitchGroup>)->Boolean)? = null,
         satinRegionMm:Geometry? = null,
         satinBorder:Boolean = false,
+        /** false only for exp/satin-alt v4 with SATIN_ALT_GAPRATIO=1: NarrowSatin.checked already judged the piece by the
+         *  D4 ratio (uncovered / piece > 1%), so the absolute 0mm² test here would re-apply the rule D4 replaced. */
+        satinAbsoluteGap:Boolean = true,
         generate:(Type)->List<io.github.linker2k.myembro.engine.inkstitch.stitch_plan.StitchGroup>):RegionStitches {
         val attempts=when(preferred) { Type.SATIN->listOf(Type.SATIN,Type.TATAMI,Type.RUNNING)
             Type.TATAMI->listOf(Type.TATAMI,Type.RUNNING);Type.RUNNING->listOf(Type.RUNNING) }
@@ -75,7 +78,7 @@ object StitchTypeRule {
                 val candidate=generate(type)
                 if(candidate.isEmpty() || candidate.none { it.stitches.isNotEmpty() }) continue
                 var candidateCoverage:Double?=null
-                if(type==Type.SATIN && satinRegionMm!=null && !satinBorder) {
+                if(type==Type.SATIN && satinRegionMm!=null && !satinBorder && satinAbsoluteGap) {
                     val uncovered=SatinCoverage.uncoveredAreaMm2(satinRegionMm,candidate)
                     candidateCoverage=uncovered
                     if(uncovered>0.0) { rejectedCoverage=uncovered; continue }

@@ -46,7 +46,22 @@ object NarrowSatin {
     enum class Experiment { OFF, ON }
 
     /** Opening radius = half the shared satin maximum (6.0mm = corpus satin crossing p95). */
-    const val OPEN_RADIUS_MM = StitchTypeRule.SATIN_MAX_MM / 2
+    /**
+     * Satin width limit of the experiment (D10, 2026-11-15): StitchTypeRule.SATIN_MAX_MM (6.0, corpus satin crossing p95)
+     * unless SATIN_ALT_MAXW overrides it for the 6/8/10/12mm measurement; 12mm = P8 maximum stitch length. Main (OFF)
+     * keeps StitchTypeRule.SATIN_MAX_MM.
+     */
+    @Volatile var satinMaxMm: Double = System.getenv("SATIN_ALT_MAXW")?.toDoubleOrNull() ?: StitchTypeRule.SATIN_MAX_MM
+    val OPEN_RADIUS_MM: Double get() = satinMaxMm / 2
+    /**
+     * D10 (2026-11-15) split satin, SATIN_ALT_SPLIT=1: variable-width satin pieces use Ink/Stitch's split stitches with
+     * max_stitch_length_mm = [SPLIT_MAX_STITCH_MM] and random_split_phase = true; every other split value stays the
+     * Ink/Stitch v3.3.0 default. Basis: Wilcom EmbroideryStudio Auto Split tip "7.00 mm to preserve the satin effect".
+     */
+    @Volatile var split: Boolean = System.getenv("SATIN_ALT_SPLIT") == "1"
+    const val SPLIT_MAX_STITCH_MM = 7.0
+    fun satinParameters(): SatinParameters =
+        if (split) SatinParameters(max_stitch_length_mm = SPLIT_MAX_STITCH_MM, random_split_phase = true) else SatinParameters()
     /** Rung pitch along the centerline. Unverified (미확인): new value, to be swept. */
     const val RUNG_PITCH_MM = 0.8
     /** Ink/Stitch running_stitch_length default (2.5mm) and tolerance default (0.2mm) for travel inside a block. */
@@ -113,7 +128,7 @@ object NarrowSatin {
     /** Rungs (mm) perpendicular to the centerlines, clipped to the region, non-crossing, ≤ satin maximum. */
     fun rungs(regionMm: Polygon, lines: List<List<Coordinate>>, phase: Double = 0.5): List<LineString> {
         val kept = ArrayList<LineString>()
-        val reach = 2 * StitchTypeRule.SATIN_MAX_MM
+        val reach = 2 * satinMaxMm
         for (line in lines) {
             val path = factory.createLineString(line.toTypedArray())
             val index = org.locationtech.jts.linearref.LengthIndexedLine(path)
@@ -130,7 +145,7 @@ object NarrowSatin {
                 val clipped = runCatching { ray.intersection(regionMm) }.getOrNull() ?: continue // JTS robustness failure: skip this rung
                 val piece = (0 until clipped.numGeometries).map(clipped::getGeometryN).filterIsInstance<LineString>()
                     .minByOrNull { it.distance(here) }?.takeIf { it.distance(here) < 1e-6 } ?: continue
-                if (piece.length > StitchTypeRule.SATIN_MAX_MM || piece.length < 0.05) continue
+                if (piece.length > satinMaxMm || piece.length < 0.05) continue
                 // Extend 0.02mm past both rails so the rung crosses the outline (fill_to_satin needs 2 crossings).
                 val c0 = piece.coordinates.first(); val c1 = piece.coordinates.last()
                 val ux = (c1.x - c0.x) / piece.length; val uy = (c1.y - c0.y) / piece.length
@@ -335,7 +350,7 @@ object NarrowSatin {
             lastSections = sections.toList()
         }
         val median = StitchTypeRule.medianWidth(regionMm)
-        for (routed in routings(sections, thread, SatinUnderlayPolicy.withDefault(SatinParameters(), median))) {
+        for (routed in routings(sections, thread, SatinUnderlayPolicy.withDefault(satinParameters(), median))) {
             dbg { "fork chains=${chains.size} sections=${sections.size} jumpEdges=${routed.jumpEdges}" }
             chainsForTravel = chains
             joinRouted(regionMm, routed)?.let { j -> checked(regionMm, j)?.let { return it } }
@@ -621,7 +636,7 @@ object NarrowSatin {
         val asStroke = sections.map { s -> StrokeToSatin.Section(s.left, s.right, s.rungs.map { it.first() to it.last() }) }
         lastSections = asStroke
         val median = StitchTypeRule.medianWidth(regionMm)
-        for (routed in routings(asStroke, thread, SatinUnderlayPolicy.withDefault(SatinParameters(), median))) {
+        for (routed in routings(asStroke, thread, SatinUnderlayPolicy.withDefault(satinParameters(), median))) {
             if (routed.jumpEdges != 0) {
                 if (!allowJumps) { dbg { "route jumps ${routed.jumpEdges}" }; jumpRuleHit = true; continue }
                 usedJump = true

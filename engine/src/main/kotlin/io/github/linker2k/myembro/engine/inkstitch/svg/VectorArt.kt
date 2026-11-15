@@ -266,6 +266,8 @@ object VectorArt {
         myThreads: MyThreads = art.myThreads, narrowSatin: NarrowSatin.Experiment = NarrowSatin.Experiment.OFF,
         /** ON only for these shape indices (null = all); used by [NarrowSatin.renderGuarded]. */ narrowShapes: Set<Int>? = null,
         /** Pieces (NarrowSatin.pieceKey) kept on main's path; used by [NarrowSatin.renderSimple]. */ narrowDeny: Set<String> = emptySet()): Result {
+        // D10: the experiment's satin width limit (SATIN_ALT_MAXW) replaces 6.0 only on the ON (SIMPLE) path; OFF keeps [rules].
+        val activeRules = if (narrowSatin == NarrowSatin.Experiment.ON && NarrowSatin.simpleMode) rules.copy(satinMaxMm = NarrowSatin.satinMaxMm) else rules
         require(widthMm.isFinite() && widthMm > 0)
         val fills = art.shapes.map { shape -> shape.fill?.let { fillGeometry(shape) } }
         val strokes = art.shapes.map { shape -> shape.stroke?.let { strokeGeometry(shape) } }
@@ -313,7 +315,8 @@ object VectorArt {
             }
             val attempted = override
                 ?: if(preferred==StitchTypeRule.Type.RUNNING) SmallRegionStitches.running(running(),hoop)
-                else StitchTypeRule.generateRegion(preferred, groups, hoop=hoop, satinRegionMm=toMm.transform(region), satinBorder=border!=SatinCoverage.Border.NONE) { attempt -> when (attempt) {
+                else StitchTypeRule.generateRegion(preferred, groups, hoop=hoop, satinRegionMm=toMm.transform(region), satinBorder=border!=SatinCoverage.Border.NONE,
+                    satinAbsoluteGap=!(narrowSatin==NarrowSatin.Experiment.ON && NarrowSatin.simpleMode && NarrowSatin.judgeAll && NarrowSatin.gapRatio)) { attempt -> when (attempt) {
                 StitchTypeRule.Type.SATIN -> satin()
                 StitchTypeRule.Type.TATAMI -> tatamiGroups(region, thread)
                 StitchTypeRule.Type.RUNNING -> running()
@@ -354,7 +357,7 @@ object VectorArt {
                     }
                     pieceList.removeAt(at)
                 }
-                val previousType=rules.classify(piece,scale)
+                val previousType=activeRules.classify(piece,scale)
                 val type = SmallRegionStitches.type(StitchTypeRule.maxWidth(piece)*scale,previousType)
                 if (narrowSatin == NarrowSatin.Experiment.ON && !NarrowSatin.simpleMode && (narrowShapes == null || index in narrowShapes) && type == StitchTypeRule.Type.TATAMI && regionOverride == null) {
                     val pieceMm = toMm.transform(piece)
@@ -370,7 +373,7 @@ object VectorArt {
                         val wide = back.transform(split.wideMm)
                         val mark = groups.size; val partMark = parts.size; val ownedMark = ownedGroups.size; val ordinalMark = regionOrdinal
                         for (w2 in (0 until wide.numGeometries).map { wide.getGeometryN(it) }.filterIsInstance<Polygon>()) {
-                            val t2 = rules.classify(w2, scale)
+                            val t2 = activeRules.classify(w2, scale)
                             emit(index, role, w2, thread, w, rgb, SmallRegionStitches.type(StitchTypeRule.maxWidth(w2)*scale, t2), satin = {
                                 RegionSatin.groups(toMm.transform(w2), { x, y -> Point(Units.mmToPixels(x), Units.mmToPixels(y)) }, thread).orEmpty()
                             }, retainedSmall = t2 == StitchTypeRule.Type.RUNNING)
@@ -432,7 +435,7 @@ object VectorArt {
                 val thread = assignment.threadFor(rgb)
                 val region = fills[index]!!
                 val w = StitchTypeRule.maxWidth(region) * scale
-                if (rules.classify(region, scale) != StitchTypeRule.Type.RUNNING) area(index, "fill", region, thread, w, rgb)
+                if (activeRules.classify(region, scale) != StitchTypeRule.Type.RUNNING) area(index, "fill", region, thread, w, rgb)
                 else emit(index, "fill", region, thread, w, rgb, StitchTypeRule.Type.RUNNING, satin = { emptyList() },
                     running = { Stroke(subpaths(shape).map { it.points.map { q -> px(q.x, q.y) } }, thread).toStitchGroups(previous()) })
             }
@@ -441,7 +444,7 @@ object VectorArt {
                 val w = shape.strokeWidth * scale
                 val band = strokes[index]!!
                 // The stroke's band is the region: bends widen its maximum, so a 6.5mm arch line is tatami.
-                when (val type = rules.classify(band, scale)) {
+                when (val type = activeRules.classify(band, scale)) {
                     StitchTypeRule.Type.TATAMI -> area(index, "stroke", band, thread, w, rgb)
                     else -> emit(index, "stroke", band, thread, w, rgb, type, satin = {
                         val made = ArrayList<StitchGroup>()
