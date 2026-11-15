@@ -90,6 +90,45 @@ object SatinAltMeasure {
      * 2 × inscribed radius, own needle-length stats, bbox mm). ON: crops <key>-ON-wide-<n>.png of the satin parts wider
      * than 6.0mm (StitchTypeRule.SATIN_MAX_MM), widest 3, only that part's stitches at 16px/mm, bbox ± 40px, cyan outline.
      */
+    /**
+     * SATIN_ALT_TAGLOG=1: one line per needle segment of r (STITCH→STITCH, JUMP end→STITCH, zero length excluded):
+     * length mm, segment kind, method of the c part holding the midpoint, midpoint distance to that part's outline mm.
+     * kind: lock if either end is a lock stitch; row_link = fill row end → next row start (same pass); else the end
+     * stitch's MeasureTags kind (fill_top:row / fill_top:travel / fill_underlay:… / satin_top / running / inserted …).
+     */
+    private fun writeSegs(key: String, mode: NarrowSatin.Experiment, r: VectorArt.Result, c: VectorArt.Result, kinds: List<String>, out: File) {
+        val st = r.pattern.stitches
+        val f = File(out, "$key-${mode.name}.segs.tsv"); require(!f.exists()) { "refusing to overwrite $f" }
+        if (kinds.size != st.size) { f.writeText("# kinds ${kinds.size} != stitches ${st.size}\n"); return }
+        val parts = c.parts.filter { it.paths.isNotEmpty() }.map { it to PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }.filter { !it.second.isEmpty }
+            .map { (p, g) -> Triple(p.method?.name ?: "NONE", g, org.locationtech.jts.algorithm.locate.IndexedPointInAreaLocator(g)) to
+                org.locationtech.jts.operation.distance.IndexedFacetDistance(g.boundary) }
+        val sb = StringBuilder("len_mm\tkind\tmethod\tedge_mm\n")
+        var prev = -1
+        for (i in st.indices) {
+            val s = st[i]
+            when (s.command) {
+                Command.STITCH -> if (prev >= 0 && (st[prev].x != s.x || st[prev].y != s.y)) {
+                    val a = st[prev]; val len = hypot((s.x - a.x).toDouble(), (s.y - a.y).toDouble()) / 10
+                    val k0 = kinds[prev]; val k1 = kinds[i]
+                    val kind = when {
+                        k0 == "lock" || k1 == "lock" -> "lock"
+                        k0.endsWith(":row_end") && k1.endsWith(":row_start") -> k1.substringBefore(":") + ":row_link"
+                        else -> k1
+                    }
+                    val mid = Coordinate((a.x + s.x) / 20.0, (a.y + s.y) / 20.0)
+                    val hit = parts.firstOrNull { (t, _) -> t.second.envelopeInternal.contains(mid) && t.third.locate(mid) != org.locationtech.jts.geom.Location.EXTERIOR }
+                    val edge = hit?.second?.distance(factory.createPoint(mid))
+                    sb.append(String.format(java.util.Locale.ROOT, "%.4f\t%s\t%s\t%s\n", len, kind, hit?.first?.first ?: "-", edge?.let { String.format(java.util.Locale.ROOT, "%.3f", it) } ?: ""))
+                    prev = i
+                } else prev = i
+                Command.JUMP -> prev = i
+                else -> prev = -1
+            }
+        }
+        f.writeText(sb.toString())
+    }
+
     private fun writePieces(key: String, mode: NarrowSatin.Experiment, r: VectorArt.Result, c: VectorArt.Result, out: File) {
         val parts = c.parts.filter { it.paths.isNotEmpty() }.map { it to PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }.filter { !it.second.isEmpty }
         val satinLines = parts.filter { it.first.method == StitchTypeRule.Type.SATIN }.flatMap { (p, _) -> c.regionPatterns[p.regionId]?.let(::needleLines).orEmpty() }
@@ -1030,6 +1069,7 @@ object SatinAltMeasure {
                         .also { shapesOn = it.second }.first
                         else VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = mode)
                     val ms = (System.nanoTime() - t0) / 1_000_000
+                    val kinds = io.github.linker2k.myembro.engine.inkstitch.stitch_plan.MeasureTags.last
                     val (travelTotal, travelUncovered) = travelUncoveredMm(NarrowSatin.lastGroups)
                     val sewnCentroids = r.parts.filter { it.method == StitchTypeRule.Type.SATIN && it.paths.isNotEmpty() }
                         .map { PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }.filter { !it.isEmpty }.mapNotNull { it.centroid.coordinate }
@@ -1045,6 +1085,7 @@ object SatinAltMeasure {
                         narrowShapes = shapesOn, captureRegions = true, narrowDeny = denied)
                     val m = metrics(r, c, hoop)
                     if (System.getenv("SATIN_ALT_PIECES") == "1") writePieces(key, mode, r, c, out)
+                    if (io.github.linker2k.myembro.engine.inkstitch.stitch_plan.MeasureTags.enabled) writeSegs(key, mode, r, c, kinds, out)
                     // Connected same-colour spaces holding satin and tatami (Stage 8 definition), and SIMPLE v3 denials.
                     val sp = c.parts.filter { it.paths.isNotEmpty() && it.method != StitchTypeRule.Type.RUNNING }
                         .map { it to PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry }.filter { !it.second.isEmpty && it.second.area > 0 }

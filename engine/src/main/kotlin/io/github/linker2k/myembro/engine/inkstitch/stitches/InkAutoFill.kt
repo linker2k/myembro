@@ -20,7 +20,7 @@ object InkAutoFill {
 
     fun paths(region: PolygonRegion, settings: Settings = Settings(),
         startingPoint: Point? = null, endingPoint: Point? = null, expandMm: Double = 0.0, clipRegion: PolygonRegion? = null,
-        progress: ((FillProgress) -> Unit)? = null): List<List<Point>> {
+        progress: ((FillProgress) -> Unit)? = null, tagsOut: MutableList<List<Set<String>>>? = null): List<List<Point>> {
         require(expandMm.isFinite())
         if (region.isEmpty) return emptyList()
         val scale=PIXELS_PER_MM/10
@@ -39,11 +39,13 @@ object InkAutoFill {
             progress=progress)
         val paths=mutableListOf<List<Point>>()
         var current=mutableListOf<Point>()
+        // Measurement only (tagsOut, exp/satin-alt): the source point tags of each returned point, same path split.
+        var currentTags=mutableListOf<Set<String>>()
         for(point in points) {
-            if("jump" in point.tags && current.isNotEmpty()) { paths+=current;current=mutableListOf() }
-            current+=Point(point.x/scale,point.y/scale)
+            if("jump" in point.tags && current.isNotEmpty()) { paths+=current;current=mutableListOf();tagsOut?.add(currentTags);currentTags=mutableListOf() }
+            current+=Point(point.x/scale,point.y/scale);currentTags+=point.tags
         }
-        if(current.isNotEmpty()) paths+=current
+        if(current.isNotEmpty()) { paths+=current;tagsOut?.add(currentTags) }
         return paths
     }
 }
