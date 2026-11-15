@@ -58,6 +58,25 @@ class NarrowSatinSimpleV3Test {
         assertEquals(0.4, NarrowSatin.coverage(rect(0.0, 10.0), rows(1.0)), 0.01)
         assertEquals(0.0, NarrowSatin.coverage(rect(0.0, 10.0), emptyList()))
     }
+
+    /**
+     * SATIN_ALT_GAPRATIO (D4 supplement 2026-11-15): 10×10mm piece, horizontal needle lines spanning past both sides
+     * cover it from y=0 up to [top] (flat 0.2mm buffer edge), so uncovered = 10·(10 − top) mm² of 100 mm².
+     * 0.99% and exactly 1.00% stay satin, 1.01% is rejected (exclusive limit, same as rule (c)).
+     */
+    @Test fun gapRatioBoundaryOnePercentOfThePiece() {
+        val piece = rect(0.0, 10.0, 0.0, 10.0)
+        fun linesTo(top: Double): List<org.locationtech.jts.geom.LineString> {
+            val ys = generateSequence(0.2) { it + 0.3 }.takeWhile { it < top - 0.2 }.toList() + (top - 0.2)
+            return ys.map { y -> f.createLineString(arrayOf(org.locationtech.jts.geom.Coordinate(-1.0, y), org.locationtech.jts.geom.Coordinate(11.0, y))) }
+        }
+        assertEquals(0.01, NarrowSatin.maxUncovered)
+        for ((pct, rejected) in listOf(0.99 to false, 1.00 to false, 1.01 to true)) {
+            val (reject, cov) = NarrowSatin.gapRatioRejects(piece, linesTo(10.0 - pct / 10.0))
+            assertEquals(pct / 100, 1 - cov, 1e-9, "uncovered share at $pct%")
+            assertEquals(rejected, reject, "$pct% of the piece uncovered")
+        }
+    }
 }
 
 /** SIMPLE v4 (user direction 2026-11-14): on the ON path every fill piece is judged by SIMPLE; main's RegionSatin is not inherited. */

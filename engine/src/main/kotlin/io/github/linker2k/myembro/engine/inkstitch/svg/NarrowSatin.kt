@@ -458,6 +458,15 @@ object NarrowSatin {
     /** Measurement switches: SATIN_ALT_BANDWIN = limit on SatinBand.turnWin5Max (°/mm); SATIN_ALT_GAPTOL = uncovered
      * area (mm²) still counted as covered (P2: one 0.1×0.1mm PES unit = 0.01mm²). Defaults change nothing. */
     @Volatile var bandWinLimit: Double = System.getenv("SATIN_ALT_BANDWIN")?.toDoubleOrNull() ?: Double.POSITIVE_INFINITY
+    /**
+     * SATIN_ALT_GAPRATIO=1 (D4 supplement 2026-11-15, user: "채우기 판단 기준은 조각이야 =(세틴/원조각 넓이)"): [checked]
+     * drops the absolute gap test ([gapTol], 0mm²) and rejects a candidate only when its uncovered share of the piece is
+     * above [maxUncovered] (D4 definition: [sourceCoverage] with the 0.2mm half-width thread area of [candidatePattern]).
+     */
+    @Volatile var gapRatio: Boolean = System.getenv("SATIN_ALT_GAPRATIO") == "1"
+    /** [gapRatio] decision: (reject, coverage) for a piece and its needle segments (mm). */
+    fun gapRatioRejects(regionMm: Geometry, lines: List<LineString>): Pair<Boolean, Double> =
+        sourceCoverage(regionMm, lines).let { uncoveredTooHigh(it) to it }
     @Volatile var gapTol: Double = System.getenv("SATIN_ALT_GAPTOL")?.toDoubleOrNull() ?: 0.0
 
     /** false = the stage-3 rule (any needed jump inside a piece → tatami); measurement switch only. */
@@ -548,6 +557,7 @@ object NarrowSatin {
         val made = satinInner(regionMm, thread)
         val c = regionMm.centroid
         Stats.pieceLog.add("%.2f\t%.2f\t%.2f\t%s\t%s".format(c.x, c.y, regionMm.area, if (made != null) "accepted" else "rejected", reasons.distinct().joinToString("; ")))
+        if (captureRejected) Stats.attempts["%.2f,%.2f,%.1f".format(c.x, c.y, regionMm.area)] = (if (made != null) "accepted" else "rejected") + "\t" + reasons.distinct().joinToString("; ")
         if (made != null && simpleMode) Stats.pieceCoverage["%.2f,%.2f,%.1f".format(c.x, c.y, regionMm.area)] = coverage(regionMm, made)
         return made
     }
@@ -590,7 +600,7 @@ object NarrowSatin {
                     worst.maxOfOrNull { it.turnP90 } ?: 0.0, bandFilter && !band, "on", joints.maxOrNull() ?: 0.0, joints.size, worst.maxOfOrNull { it.turnWin5Max } ?: 0.0,
                     worst.maxOfOrNull { it.widthMax } ?: 0.0, worst.maxOfOrNull { it.widthP90 } ?: 0.0, worst.minOfOrNull { it.curveRatioP10 } ?: Double.POSITIVE_INFINITY)
                 if (bandFilter && !band) { dbg { "not a band: $worst" }
-                    reasons += "band: turn %.1f ratio %.2f normal %.1f win5 %.1f".format(worst.maxOf { it.turnP90 }, worst.maxOf { it.ratioP90 }, worst.maxOf { it.normalP90 }, worst.maxOf { it.turnWin5Max }); continue }
+                    reasons += "band: turn %.1f ratio %.2f normal %.1f win5 %.1f".format(worst.maxOf { it.turnP90 }, worst.maxOf { it.ratioP90 }, worst.maxOf { it.normalP90 }, worst.maxOf { it.turnWin5Max }); captureRejected(regionMm, made, reasons.last()); continue }
                 if (forkProbe) Stats.forkProbe[probeKey] = "band=${if (band) 1 else 0}\tjoints=${joints.size}\tsections=${lastSections.size}\tlines=${lines.size}\t" +
                     "normal=%.1f ratio=%.2f turn=%.1f".format(worst.maxOfOrNull { it.normalP90 } ?: 0.0, worst.maxOfOrNull { it.ratioP90 } ?: 0.0, worst.maxOfOrNull { it.turnP90 } ?: 0.0)
                 dbg { "variant phase=$phase reversed=$reversed" }; Stats.record(lastSections); if (usedJump) Stats.jumpKeptPieces++
@@ -624,13 +634,40 @@ object NarrowSatin {
     /** Zero needle length outside the piece and main's satin rule (StitchTypeRule.generateRegion): no uncovered area. */
     private fun checked(regionMm: Polygon, groups: List<StitchGroup>): List<StitchGroup>? {
         val out = outsideLengthMm(regionMm, groups)
+        if (gapRatio) {
+            // D4 supplement 2026-11-15: the coverage test is the piece ratio only (uncovered / source piece > 1%), on the
+            // whole piece (all its bands together); outside stays as before.
+            if (out > 0.0) { reasons += "outside %.3fmm".format(out); captureRejected(regionMm, groups, "outside %.3fmm".format(out)); return null }
+            val (reject, cov) = gapRatioRejects(regionMm, needleLinesMm(candidatePattern(groups)))
+            lastGap = (1 - cov) * regionMm.area
+            if (reject) { val why = "uncovered %.3f%%".format(100 * (1 - cov)); reasons += why; captureRejected(regionMm, groups, why); return null }
+            return groups
+        }
         val gap = if (out > 0.0) Double.NaN else SatinCoverage.uncoveredAreaMm2(regionMm, groups)
         dbg { "outside=%.2fmm uncovered=%.3fmm2 area=%.1f".format(out, gap, regionMm.area) }
         lastGap = gap
         if (out > 0.0) reasons += "outside %.3fmm".format(out) else if (gap > gapTol) reasons += "coverage gap %.4fmm2".format(gap)
-        if (out > 0.0 || gap > gapTol) return null
+        if (out > 0.0 || gap > gapTol) { captureRejected(regionMm, groups, if (out > 0.0) "outside %.3fmm".format(out) else "coverage gap %.4fmm2".format(gap)); return null }
         dbg { "ACCEPTED" }
         return groups
+    }
+    /**
+     * Measurement only (SATIN_ALT_CAPTUREREJ=1, user request 2026-11-15): candidates built with stitches and then
+     * rejected (outside / coverage gap / band) are kept in [Stats.rejected] with their needle segments in mm from
+     * [candidatePattern] (the stitch set [checked]'s gap test uses: locks at thread boundaries, 0.1mm units). No effect
+     * on generation.
+     */
+    fun candidatePattern(groups: List<StitchGroup>): io.github.linker2k.myembro.engine.model.EmbPattern =
+        io.github.linker2k.myembro.engine.inkstitch.stitch_plan.GeneratedPatternProcessor.fromGroups(groups, pecJumpTrims = true, lockAtThreadBoundaries = true, omitZeroLengthMotions = true)
+    @Volatile var captureRejected: Boolean = System.getenv("SATIN_ALT_CAPTUREREJ") == "1"
+    private fun captureRejected(regionMm: Polygon, groups: List<StitchGroup>, reason: String) {
+        if (!captureRejected) return
+        val lines = needleLinesMm(candidatePattern(groups))
+        val c = regionMm.centroid
+        // Raw candidate needles (mm, unrounded): the segments outsideLengthMm judges.
+        val raw = groups.flatMap { g -> g.stitches.zipWithNext().filter { (a, b) -> !b.jump && (a.x != b.x || a.y != b.y) }.map { (a, b) ->
+            factory.createLineString(arrayOf(Coordinate(Units.pixelsToMm(a.x), Units.pixelsToMm(a.y)), Coordinate(Units.pixelsToMm(b.x), Units.pixelsToMm(b.y)))) } }
+        Stats.rejected += Stats.Rejected("%.2f,%.2f,%.1f".format(c.x, c.y, regionMm.area), regionMm, reason, lines, raw)
     }
     /** Debug only: last checked gap (mm²). */
     @Volatile var lastGap: Double = 0.0
@@ -909,7 +946,7 @@ object NarrowSatin {
                 val key = "%.2f,%.2f,%.1f".format(x, y, area)
                 // (a) mirror twin present but not our satin
                 val twin = allParts.filter { (c, a) -> hypot(c.x + x, c.y - y) < 0.5 && abs(a - area) < 0.05 * area }.minByOrNull { (c, _) -> hypot(c.x + x, c.y - y) }
-                if (twin != null && accepted.none { (x2, y2, a2) -> hypot(x2 - twin.first.x, y2 - twin.first.y) < 0.6 && abs(a2 - twin.second) < 0.05 * twin.second }) newDeny += key
+                if (twin != null && accepted.none { (x2, y2, a2) -> hypot(x2 - twin.first.x, y2 - twin.first.y) < 0.6 && abs(a2 - twin.second) < 0.05 * twin.second }) { newDeny += key; Stats.v3Log += "mirror\t$key" }
             }
             // (b) newly uncovered fill travel next to a satin part of the same colour
             val nowUncovered = uncoveredFillTravel(lastGroups)
@@ -917,7 +954,9 @@ object NarrowSatin {
                 val (seg, color) = v
                 for ((part, g) in satinParts) if (part.thread.color == color && g.distance(seg) <= SatinCoverage.allowedDistanceMm + 0.2) {
                     val c = g.centroid
-                    accepted.filter { (x, y, _) -> hypot(x - c.x, y - c.y) < 0.6 }.forEach { (x, y, a) -> newDeny += "%.2f,%.2f,%.1f".format(x, y, a) }
+                    // Log only (user question 2026-11-15): exposed travel segment length, its distance to the piece, its ends (mm).
+                    accepted.filter { (x, y, _) -> hypot(x - c.x, y - c.y) < 0.6 }.forEach { (x, y, a) -> val key = "%.2f,%.2f,%.1f".format(x, y, a); newDeny += key
+                        Stats.v3Log += "travel\t$key\t%.3f\t%.3f\t%s".format(seg.length, g.distance(seg), k) }
                 }
             }
             // (c) SIMPLE v3: uncovered share above [maxUncovered]
@@ -991,6 +1030,10 @@ object NarrowSatin {
         val ruleCoverage = java.util.concurrent.ConcurrentHashMap<String, Double>()
         /** [forkAllow] pieces built with the fork-split path: band pass, joints, sections, centerline lines, band values. */
         val forkProbe = java.util.concurrent.ConcurrentHashMap<String, String>()
+        /** [captureRejected] candidates and every satin() attempt ("status\treasons" per piece key); not cleared by [reset]. */
+        data class Rejected(val key: String, val region: Polygon, val reason: String, val lines: List<LineString>, val raw: List<LineString> = emptyList())
+        val rejected = java.util.Collections.synchronizedList(mutableListOf<Rejected>())
+        val attempts = java.util.concurrent.ConcurrentHashMap<String, String>()
         /** SIMPLE v3 denials: rule, piece key, value. Not cleared by [reset] (renderSimple resets between rounds). */
         val v3Log = java.util.Collections.synchronizedList(mutableListOf<String>())
         fun reset() { forkProbe.clear(); pieceCoverage.clear(); angles.clear(); bands.clear(); simpleLog.clear(); pieceLog.clear(); mixedPieces = 0; jumpRuleTatami = 0; jumpKeptPieces = 0; splitUndone = 0; splitWithJumps = 0 }

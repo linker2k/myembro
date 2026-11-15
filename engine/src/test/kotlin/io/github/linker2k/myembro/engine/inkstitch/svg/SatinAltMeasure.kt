@@ -474,7 +474,23 @@ object SatinAltMeasure {
             NarrowSatin.Stats.v3Log.clear()
             NarrowSatin.renderSimple { m, deny -> NarrowSatin.Stats.reset()
                 VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = m, narrowDeny = deny, captureRegions = true).also { if (m == NarrowSatin.Experiment.ON) rounds += it } }
-            val denied = NarrowSatin.Stats.v3Log.map { it.split("\t") }.filter { it[0] == "coverage" }
+            // SATIN_ALT_COVGEOM_LOWEST=1: instead, the passing satin piece with the lowest rule coverage (final round).
+            val lowest = System.getenv("SATIN_ALT_COVGEOM_LOWEST") == "1"
+            val denied = if (!lowest) NarrowSatin.Stats.v3Log.map { it.split("\t") }.filter { it[0] == "coverage" }
+                else NarrowSatin.Stats.ruleCoverage.entries.filter { (k, _) -> val q = k.split(",")
+                    rounds.last().parts.any { it.method == StitchTypeRule.Type.SATIN && it.paths.isNotEmpty() && PolygonRegion.fromPaths(it.paths, FillRule.EVEN_ODD).geometry.let { g ->
+                        !g.isEmpty && hypot(g.centroid.x - q[0].toDouble(), g.centroid.y - q[1].toDouble()) < 0.6 && kotlin.math.abs(g.area - q[2].toDouble()) < 0.05 * g.area + 0.05 } } }
+                    .minByOrNull { it.value }?.let { listOf(listOf("lowest-pass", it.key, "%.5f".format(it.value))) }.orEmpty()
+            if (lowest) { // whole ON design, same px frame (OFF minimum), 16px/mm
+                val on = rounds.last().pattern
+                val w = ((on.stitches.maxOf { it.x } - minXu) / 10.0 + 8) * 16; val h = ((on.stitches.maxOf { it.y } - minYu) / 10.0 + 8) * 16
+                val segs = PatternThreadSegments.from(on, minXu - 40.0, minYu - 40.0).toList()
+                val wi = kotlin.math.ceil(w).toInt(); val hi = kotlin.math.ceil(h).toInt()
+                val pixels = RealisticThreadRenderer.render(wi, hi, FixedRealisticPreview.dpi, segs,
+                    io.github.linker2k.myembro.engine.render.realistic.RealisticThreadRendererTest().rasterizer, pixelsPerSvgUnit = FixedRealisticPreview.svgScale)
+                val img = BufferedImage(wi, hi, BufferedImage.TYPE_INT_RGB); img.setRGB(0, 0, wi, hi, pixels, 0, wi)
+                File(out, "$key-ON-full.png").let { if (!it.exists()) ImageIO.write(img, "png", it) }
+            }
             fun ring(r: org.locationtech.jts.geom.LinearRing) = JsonArray(r.coordinates.map { JsonArray(listOf(JsonPrimitive(px(it.x, minXu)), JsonPrimitive(px(it.y, minYu)))) })
             fun polys(g: org.locationtech.jts.geom.Geometry) = JsonArray((0 until g.numGeometries).map { g.getGeometryN(it) }.filterIsInstance<org.locationtech.jts.geom.Polygon>().filter { !it.isEmpty }
                 .map { p -> JsonArray(listOf(ring(p.exteriorRing)) + (0 until p.numInteriorRing).map { ring(p.getInteriorRingN(it)) }) })
@@ -515,7 +531,7 @@ object SatinAltMeasure {
             done.writeText(buildJsonObject {
                 put("id", key); put("px_frame", "px = (OFF render mm - OFF render minimum + 4) * 16, same as bbox_px")
                 put("polygon_format", "list of polygons; polygon = [shell ring, hole rings...]; ring = [[x_px, y_px], ...] closed")
-                put("definition", "pieces denied by rule (c) (D4 1%): geom_src = the satin part's outline (main's emit region); stitches = that part's regionPatterns in the renderSimple round that denied it (locks, 0.1mm units); geom_covered = src ∩ 0.2mm half-width thread area; geom_uncovered = src − covered")
+                put("definition", (if (lowest) "lowest rule-coverage satin piece that passed (final renderSimple round)" else "pieces denied by rule (c) (D4 1%)") + ": geom_src = the satin part's outline (main's emit region); stitches = that part's regionPatterns in the renderSimple round that denied it (locks, 0.1mm units); geom_covered = src ∩ 0.2mm half-width thread area; geom_uncovered = src − covered")
                 put("pieces", JsonArray(rows))
             }.toString() + "\n")
             rows.forEach { println("COVGEOM $key ${it.getValue("key")} engine ${it.getValue("engine_cov")} recomputed ${it.getValue("cov")} uncovered ${it.getValue("uncovered_mm2")} mm2 bbox ${it.getValue("bbox_px")}") }
@@ -523,7 +539,235 @@ object SatinAltMeasure {
         }
     }
 
+    /**
+     * rejcov <sample-svg-dir> <out-dir> <id,...> (user request 2026-11-15, measurement only): every v4 piece SIMPLE tried
+     * and did not sew as satin, with the uncovered share of the source piece (D4: piece ∩ 0.2mm half-width thread area).
+     *  - built and rejected inside SIMPLE (outside / coverage gap / band): candidate needles rounded to 0.1mm, no locks
+     *    ([NarrowSatin.captureRejected]); several variants → the lowest uncovered one;
+     *  - accepted, then denied by renderSimple (1% / mixed / guard): rule coverage on finished stitches (= engine value);
+     *  - rejected before stitches exist (one-stroke, no centreline, ...): "no stitches".
+     * Writes <id>.rejcov.json; with SATIN_ALT_REJCOV_DRAW="key;key" also geometry + crop per key like covgeom
+     * (<id>.rejcov-<n>.json/.png). Skips existing outputs.
+     */
+    private fun rejCov(input: File, out: File, ids: List<String>) {
+        out.mkdirs()
+        val draw = System.getenv("SATIN_ALT_REJCOV_DRAW")?.split(';')?.filter { it.isNotBlank() }.orEmpty()
+        for (key in ids) {
+            val done = File(out, "$key.rejcov.json"); if (done.isFile && draw.isEmpty() && System.getenv("SATIN_ALT_OUTSIDE_DRAW").isNullOrBlank()) { println("SKIP $key"); continue }
+            val c = loadCase(input, key)
+            NarrowSatin.captureRejected = true
+            NarrowSatin.Stats.rejected.clear(); NarrowSatin.Stats.attempts.clear(); NarrowSatin.Stats.v3Log.clear()
+            val rounds = ArrayList<VectorArt.Result>(); var offR: VectorArt.Result? = null
+            NarrowSatin.renderSimple { m, deny -> NarrowSatin.Stats.reset()
+                VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = m, narrowDeny = deny, captureRegions = true).also {
+                    if (m == NarrowSatin.Experiment.ON) rounds += it else { offR = it; NarrowSatin.Stats.rejected.clear(); NarrowSatin.Stats.attempts.clear() } } }
+            NarrowSatin.captureRejected = false
+            val off = offR!!
+            val minXu = off.pattern.stitches.minOf { it.x }.toDouble(); val minYu = off.pattern.stitches.minOf { it.y }.toDouble()
+            fun px(v: Double, mu: Double) = "%.1f".format((v - mu / 10.0 + 4.0) * 16).toDouble()
+            fun geomOf(p: VectorArt.Part) = PolygonRegion.fromPaths(p.paths, FillRule.EVEN_ODD).geometry
+            val offParts = off.parts.filter { it.paths.isNotEmpty() }.map { it to geomOf(it) }.filter { !it.second.isEmpty && it.second.area > 0 }
+            val finalSatin = rounds.last().parts.filter { it.method == StitchTypeRule.Type.SATIN && it.paths.isNotEmpty() }.map(::geomOf).filter { !it.isEmpty }
+            fun near(g: org.locationtech.jts.geom.Geometry, x: Double, y: Double, a: Double) = hypot(g.centroid.x - x, g.centroid.y - y) < 0.6 && kotlin.math.abs(g.area - a) < 0.05 * g.area + 0.05
+            val v3 = NarrowSatin.Stats.v3Log.map { it.split("\t") }.associate { it[1] to it[0] }
+            val rej = NarrowSatin.Stats.rejected.toList().groupBy { it.key }
+            data class Row(val k: String, val x: Double, val y: Double, val a: Double, val reason: String, val unc: Double?, val region: org.locationtech.jts.geom.Geometry?, val lines: List<LineString>?)
+            val rows = NarrowSatin.Stats.attempts.entries.sortedBy { it.key }.mapNotNull { (k, v) ->
+                val q = k.split(","); val x = q[0].toDouble(); val y = q[1].toDouble(); val a = q[2].toDouble()
+                val (status, reasons) = v.split("\t", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+                if (status == "accepted") {
+                    if (finalSatin.any { near(it, x, y, a) }) return@mapNotNull null
+                    val cov = NarrowSatin.Stats.ruleCoverage[k]
+                    Row(k, x, y, a, v3[k]?.let { "denied:$it" } ?: if (cov != null) "denied:guard(mirror/travel)" else "accepted, not sewn", cov?.let { 1 - it }, null, null)
+                } else {
+                    val best = rej[k]?.map { r -> Triple(r, 1 - NarrowSatin.sourceCoverage(r.region, r.lines), r.reason) }?.minByOrNull { it.second }
+                    if (best == null) Row(k, x, y, a, "no stitches: " + reasons.take(160), null, null, null)
+                    else Row(k, x, y, a, best.third + " (best of ${rej.getValue(k).size} built variants; all: " + reasons.take(160) + ")", best.second, best.first.region, best.first.lines)
+                }
+            }
+            // D7 (outside > 0.27mm): per piece, every built variant rejected as "outside", measured on the raw needles
+            // (the segments NarrowSatin.outsideLengthMm judges): length beyond the 0.27mm buffer, largest distance from the
+            // outline; the variant with the smallest largest distance is reported and drawn.
+            val allowedMm = SatinCoverage.allowedDistanceMm
+            data class Out(val r: NarrowSatin.Stats.Rejected, val len: Double, val maxDist: Double, val segs: List<org.locationtech.jts.geom.Geometry>)
+            fun outsideOf(r: NarrowSatin.Stats.Rejected): Out {
+                val allowed = r.region.buffer(allowedMm); val boundary = r.region.boundary
+                val segs = r.raw.filter { !allowed.covers(it) }.map { diff(it, allowed) }.filter { !it.isEmpty }
+                val maxD = segs.flatMap { it.coordinates.toList() }.maxOfOrNull { if (r.region.covers(factory.createPoint(it))) 0.0 else boundary.distance(factory.createPoint(it)) } ?: 0.0
+                return Out(r, segs.sumOf { it.length }, maxD, segs)
+            }
+            val outs = rej.mapValues { (_, l) -> l.filter { it.reason.startsWith("outside") }.map(::outsideOf).minByOrNull { it.maxDist } }.filterValues { it != null }.mapValues { it.value!! }
+            val drawOut = System.getenv("SATIN_ALT_OUTSIDE_DRAW")?.split(';')?.filter { it.isNotBlank() }.orEmpty()
+            val json = buildJsonObject {
+                put("id", key); put("px_frame", "px = (OFF render mm - OFF render minimum + 4) * 16")
+                put("outside", JsonArray(outs.entries.sortedBy { it.key }.map { (k, o) ->
+                    val q = k.split(","); val x = q[0].toDouble(); val y = q[1].toDouble(); val a = q[2].toDouble()
+                    val op = offParts.filter { near(it.second, x, y, a) }.minByOrNull { hypot(it.second.centroid.x - x, it.second.centroid.y - y) }
+                    val final = rows.firstOrNull { it.k == k }?.reason ?: "sewn as satin by a later variant"
+                    buildJsonObject {
+                        put("key", k); put("color", op?.let { "%06x".format(it.first.thread.color and 0xFFFFFF) } ?: ""); put("px", px(x, minXu)); put("py", px(y, minYu)); put("area", a)
+                        put("origin", if (op?.first?.method == StitchTypeRule.Type.SATIN) "main" else "new")
+                        put("outside_len_mm", "%.4f".format(o.len).toDouble()); put("engine_reason", o.r.reason); put("max_dist_mm", "%.4f".format(o.maxDist).toDouble())
+                        put("outside_variants", rej.getValue(k).count { it.reason.startsWith("outside") }); put("piece_result", final)
+                    }
+                }))
+                put("rows", JsonArray(rows.map { r ->
+                    val o = offParts.filter { near(it.second, r.x, r.y, r.a) }.minByOrNull { hypot(it.second.centroid.x - r.x, it.second.centroid.y - r.y) }
+                    buildJsonObject {
+                        put("key", r.k); put("color", o?.let { "%06x".format(it.first.thread.color and 0xFFFFFF) } ?: "")
+                        put("px", px(r.x, minXu)); put("py", px(r.y, minYu)); put("area", r.a)
+                        put("origin", if (o?.first?.method == StitchTypeRule.Type.SATIN) "main" else "new")
+                        put("reject_reason", r.reason); put("uncovered_pct", r.unc?.let { JsonPrimitive("%.3f".format(100 * it).toDouble()) } ?: JsonNull)
+                    }
+                }))
+            }
+            if (!done.isFile) done.writeText(json.toString() + "\n")
+            drawOut.forEachIndexed { n, dk ->
+                val o = outs[dk] ?: run { println("REJCOV $key outside draw $dk: none"); return@forEachIndexed }
+                val g = o.r.region; val allowedRing = g.buffer(allowedMm)
+                val q = dk.split(","); val op = offParts.filter { near(it.second, q[0].toDouble(), q[1].toDouble(), q[2].toDouble()) }.minByOrNull { hypot(it.second.centroid.x - q[0].toDouble(), it.second.centroid.y - q[1].toDouble()) }
+                fun ring(rr: org.locationtech.jts.geom.LineString) = JsonArray(rr.coordinates.map { JsonArray(listOf(JsonPrimitive(px(it.x, minXu)), JsonPrimitive(px(it.y, minYu)))) })
+                fun polys(gg: org.locationtech.jts.geom.Geometry) = JsonArray((0 until gg.numGeometries).map { gg.getGeometryN(it) }.filterIsInstance<org.locationtech.jts.geom.Polygon>().filter { !it.isEmpty }
+                    .map { p -> JsonArray(listOf(ring(p.exteriorRing)) + (0 until p.numInteriorRing).map { ring(p.getInteriorRingN(it)) }) })
+                val e = allowedRing.envelopeInternal.also { env -> o.segs.forEach { env.expandToInclude(it.envelopeInternal) } }
+                val bb = listOf(px(e.minX, minXu), px(e.minY, minYu), px(e.maxX, minXu), px(e.maxY, minYu))
+                val x0 = kotlin.math.floor(bb[0]).toInt() - 40; val y0 = kotlin.math.floor(bb[1]).toInt() - 40
+                val w = kotlin.math.ceil(bb[2]).toInt() + 40 - x0; val h = kotlin.math.ceil(bb[3]).toInt() + 40 - y0
+                val rgb = PatternThreadSegments.displayRgb(op?.first?.thread?.color ?: 0xFF000000.toInt())
+                val units = io.github.linker2k.myembro.engine.render.realistic.ThreadShape.SVG_PIXELS_PER_MM
+                fun rp(cc: Coordinate) = io.github.linker2k.myembro.engine.render.realistic.RenderPoint((cc.x - minXu / 10.0 + 4.0 - x0 / 16.0) * units, (cc.y - minYu / 10.0 + 4.0 - y0 / 16.0) * units)
+                val segs = o.r.raw.map { l -> io.github.linker2k.myembro.engine.render.realistic.RenderThreadSegment(rp(l.getCoordinateN(0)), rp(l.getCoordinateN(1)), rgb) }
+                val pixels = RealisticThreadRenderer.render(w, h, FixedRealisticPreview.dpi, segs,
+                    io.github.linker2k.myembro.engine.render.realistic.RealisticThreadRendererTest().rasterizer, pixelsPerSvgUnit = FixedRealisticPreview.svgScale)
+                val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB); img.setRGB(0, 0, w, h, pixels, 0, w)
+                val pngFile = File(out, "$key.outside-$n.png"); if (!pngFile.exists()) ImageIO.write(img, "png", pngFile)
+                val jf = File(out, "$key.outside-$n.json")
+                if (!jf.exists()) jf.writeText(buildJsonObject {
+                    put("id", key); put("px_frame", "px = (OFF render mm - OFF render minimum + 4) * 16"); put("png", pngFile.name); put("png_origin_px", JsonArray(listOf(JsonPrimitive(x0), JsonPrimitive(y0))))
+                    put("definition", "D7: candidate needles (raw, as NarrowSatin.outsideLengthMm) beyond geom_src buffered by 0.27mm (SatinCoverage.allowedDistanceMm); variant with the smallest largest distance of this piece")
+                    put("key", dk); put("color", op?.let { "%06x".format(it.first.thread.color and 0xFFFFFF) } ?: ""); put("engine_reason", o.r.reason)
+                    put("outside_len_mm", "%.4f".format(o.len).toDouble()); put("max_dist_mm", "%.4f".format(o.maxDist).toDouble())
+                    put("bbox_px", JsonArray(listOf(px(g.envelopeInternal.minX, minXu), px(g.envelopeInternal.minY, minYu), px(g.envelopeInternal.maxX, minXu), px(g.envelopeInternal.maxY, minYu)).map { JsonPrimitive(it) }))
+                    put("geom_src", polys(g)); put("buffer_027", polys(allowedRing))
+                    put("outside_segments", JsonArray(o.segs.flatMap { sg -> (0 until sg.numGeometries).map { sg.getGeometryN(it) } }.filterIsInstance<org.locationtech.jts.geom.LineString>().map { ring(it) }))
+                }.toString() + "\n")
+                println("REJCOV $key outside draw $dk len %.4f max %.4f".format(o.len, o.maxDist))
+            }
+            draw.forEachIndexed { n, dk ->
+                val r = rows.firstOrNull { it.k == dk && it.lines != null } ?: run { println("REJCOV $key draw $dk: no built candidate"); return@forEachIndexed }
+                val g = r.region!!; val lines = r.lines!!
+                val o = offParts.filter { near(it.second, r.x, r.y, r.a) }.minByOrNull { hypot(it.second.centroid.x - r.x, it.second.centroid.y - r.y) }
+                val thread = buffered(lines, THREAD_HALF_MM)
+                val covered = org.locationtech.jts.operation.overlayng.OverlayNGRobust.overlay(g, thread, org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION)
+                val unc = diff(g, thread)
+                fun ring(rr: org.locationtech.jts.geom.LinearRing) = JsonArray(rr.coordinates.map { JsonArray(listOf(JsonPrimitive(px(it.x, minXu)), JsonPrimitive(px(it.y, minYu)))) })
+                fun polys(gg: org.locationtech.jts.geom.Geometry) = JsonArray((0 until gg.numGeometries).map { gg.getGeometryN(it) }.filterIsInstance<org.locationtech.jts.geom.Polygon>().filter { !it.isEmpty }
+                    .map { p -> JsonArray(listOf(ring(p.exteriorRing)) + (0 until p.numInteriorRing).map { ring(p.getInteriorRingN(it)) }) })
+                val e = g.envelopeInternal
+                val bb = listOf(px(e.minX, minXu), px(e.minY, minYu), px(e.maxX, minXu), px(e.maxY, minYu))
+                val x0 = kotlin.math.floor(bb[0]).toInt() - 40; val y0 = kotlin.math.floor(bb[1]).toInt() - 40
+                val w = kotlin.math.ceil(bb[2]).toInt() + 40 - x0; val h = kotlin.math.ceil(bb[3]).toInt() + 40 - y0
+                val rgb = PatternThreadSegments.displayRgb(o?.first?.thread?.color ?: 0xFF000000.toInt())
+                val units = io.github.linker2k.myembro.engine.render.realistic.ThreadShape.SVG_PIXELS_PER_MM
+                // mm → svg units of the crop frame: image px = (mm - min + 4) * 16 - x0
+                fun rp(cc: Coordinate) = io.github.linker2k.myembro.engine.render.realistic.RenderPoint((cc.x - minXu / 10.0 + 4.0 - x0 / 16.0) * units, (cc.y - minYu / 10.0 + 4.0 - y0 / 16.0) * units)
+                val segs = lines.map { l -> io.github.linker2k.myembro.engine.render.realistic.RenderThreadSegment(rp(l.getCoordinateN(0)), rp(l.getCoordinateN(1)), rgb) }
+                val pixels = RealisticThreadRenderer.render(w, h, FixedRealisticPreview.dpi, segs,
+                    io.github.linker2k.myembro.engine.render.realistic.RealisticThreadRendererTest().rasterizer, pixelsPerSvgUnit = FixedRealisticPreview.svgScale)
+                val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB); img.setRGB(0, 0, w, h, pixels, 0, w)
+                val pngFile = File(out, "$key.rejcov-$n.png"); if (!pngFile.exists()) ImageIO.write(img, "png", pngFile)
+                val jf = File(out, "$key.rejcov-$n.json")
+                if (!jf.exists()) jf.writeText(buildJsonObject {
+                    put("id", key); put("px_frame", "px = (OFF render mm - OFF render minimum + 4) * 16, same as bbox_px")
+                    put("polygon_format", "list of polygons; polygon = [shell ring, hole rings...]; ring = [[x_px, y_px], ...] closed")
+                    put("definition", "v4 SIMPLE candidate built with stitches and rejected (${r.reason.substringBefore(" (")}); geom_src = the piece (main's emit region); stitches = the candidate's needles rounded to 0.1mm, no locks (never added to rejected candidates); geom_covered = src ∩ 0.2mm half-width thread area; geom_uncovered = src − covered")
+                    put("pieces", JsonArray(listOf(buildJsonObject {
+                        put("key", r.k); put("color", o?.let { "%06x".format(it.first.thread.color and 0xFFFFFF) } ?: ""); put("reject_reason", r.reason)
+                        put("area_src", "%.3f".format(g.area).toDouble()); put("uncovered_mm2", "%.4f".format(unc.area).toDouble()); put("uncovered_pct", "%.3f".format(100 * r.unc!!).toDouble())
+                        put("px", px(g.centroid.x, minXu)); put("py", px(g.centroid.y, minYu)); put("bbox_px", JsonArray(bb.map { JsonPrimitive(it) }))
+                        put("png", pngFile.name); put("png_origin_px", JsonArray(listOf(JsonPrimitive(x0), JsonPrimitive(y0)))); put("needle_segments", lines.size)
+                        put("geom_src", polys(g)); put("geom_covered", polys(covered)); put("geom_uncovered", polys(unc))
+                    })))
+                }.toString() + "\n")
+                println("REJCOV $key draw ${r.k} uncovered %.3f%% bbox $bb".format(100 * r.unc!!))
+            }
+            println("REJCOV $key rows ${rows.size} built ${rows.count { it.unc != null }}"); System.out.flush()
+        }
+    }
+
+    /**
+     * travelguard <sample-svg-dir> <out-dir> <id,...> (user question 2026-11-15, log only): pieces renderSimple guard (b)
+     * denied (same-colour fill travel covered under OFF, exposed under ON, within 0.27 + 0.2mm of the satin piece), with
+     * the other rules that also hit the piece (mirror (a), coverage (c), mixed (d)). Per hit: <id>.travelguard.json rows
+     * and <id>.travelguard-<n>.png = crop of the ON round that denied it (16px/mm, OFF px frame, ±40px) with the piece
+     * outline (cyan) and the exposed travel segments (red).
+     */
+    private fun travelGuard(input: File, out: File, ids: List<String>) {
+        out.mkdirs()
+        for (key in ids) {
+            val done = File(out, "$key.travelguard.json"); if (done.isFile) { println("SKIP $key"); continue }
+            val c = loadCase(input, key)
+            val rounds = ArrayList<VectorArt.Result>(); var offR: VectorArt.Result? = null
+            NarrowSatin.Stats.v3Log.clear()
+            NarrowSatin.renderSimple { m, deny -> NarrowSatin.Stats.reset()
+                VectorArt.render(c.art, c.width, name = key, hoop = c.hoop, narrowSatin = m, narrowDeny = deny, captureRegions = true).also { if (m == NarrowSatin.Experiment.ON) rounds += it else offR = it } }
+            val off = offR!!
+            val minXu = off.pattern.stitches.minOf { it.x }.toDouble(); val minYu = off.pattern.stitches.minOf { it.y }.toDouble()
+            fun px(v: Double, mu: Double) = "%.1f".format((v - mu / 10.0 + 4.0) * 16).toDouble()
+            val log = NarrowSatin.Stats.v3Log.map { it.split("\t") }
+            val travel = log.filter { it[0] == "travel" }.groupBy { it[1] }
+            val rulesOf = log.groupBy({ it[1] }, { it[0] })
+            fun geomOf(p: VectorArt.Part) = PolygonRegion.fromPaths(p.paths, FillRule.EVEN_ODD).geometry
+            val rows = travel.entries.mapIndexed { n, (k, ls) ->
+                val q = k.split(","); val kx = q[0].toDouble(); val ky = q[1].toDouble(); val ka = q[2].toDouble()
+                val hit = rounds.asReversed().firstNotNullOfOrNull { r -> r.parts.filter { it.method == StitchTypeRule.Type.SATIN && it.paths.isNotEmpty() }.map { it to geomOf(it) }
+                    .firstOrNull { (_, g) -> !g.isEmpty && hypot(g.centroid.x - kx, g.centroid.y - ky) < 0.6 }?.let { Triple(r, it.first, it.second) } }
+                val segs = ls.map { l -> l[4].split(",").map { it.toDouble() } }.distinct()
+                val segLen = ls.associate { it[4] to it[2].toDouble() }; val segDist = ls.associate { it[4] to it[3].toDouble() }
+                val g = hit?.third
+                var envX0 = segs.minOf { minOf(it[0], it[2]) }; var envY0 = segs.minOf { minOf(it[1], it[3]) }
+                var envX1 = segs.maxOf { maxOf(it[0], it[2]) }; var envY1 = segs.maxOf { maxOf(it[1], it[3]) }
+                g?.envelopeInternal?.let { e -> envX0 = minOf(envX0, e.minX); envY0 = minOf(envY0, e.minY); envX1 = maxOf(envX1, e.maxX); envY1 = maxOf(envY1, e.maxY) }
+                val x0 = kotlin.math.floor(px(envX0, minXu)).toInt() - 40; val y0 = kotlin.math.floor(px(envY0, minYu)).toInt() - 40
+                val w = kotlin.math.ceil(px(envX1, minXu)).toInt() + 40 - x0; val h = kotlin.math.ceil(px(envY1, minYu)).toInt() + 40 - y0
+                val pngFile = File(out, "$key.travelguard-$n.png")
+                if (hit != null && !pngFile.exists()) {
+                    val segsR = PatternThreadSegments.from(hit.first.pattern, minXu - 40.0 + x0 / 1.6, minYu - 40.0 + y0 / 1.6).toList()
+                    val pixels = RealisticThreadRenderer.render(w, h, FixedRealisticPreview.dpi, segsR,
+                        io.github.linker2k.myembro.engine.render.realistic.RealisticThreadRendererTest().rasterizer, pixelsPerSvgUnit = FixedRealisticPreview.svgScale)
+                    val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB); img.setRGB(0, 0, w, h, pixels, 0, w)
+                    val gr = img.createGraphics(); gr.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+                    fun ix(v: Double): Double = px(v, minXu) - x0
+                    fun iy(v: Double): Double = px(v, minYu) - y0
+                    gr.color = java.awt.Color(0, 200, 255); gr.stroke = java.awt.BasicStroke(1.5f)
+                    for (i in 0 until g!!.numGeometries) { val p = g.getGeometryN(i) as? org.locationtech.jts.geom.Polygon ?: continue
+                        for (ring in listOf(p.exteriorRing) + (0 until p.numInteriorRing).map { p.getInteriorRingN(it) }) {
+                            val path = java.awt.geom.Path2D.Double(); ring.coordinates.forEachIndexed { j, cc -> if (j == 0) path.moveTo(ix(cc.x), iy(cc.y)) else path.lineTo(ix(cc.x), iy(cc.y)) }; gr.draw(path) } }
+                    gr.color = java.awt.Color.RED; gr.stroke = java.awt.BasicStroke(3f)
+                    for (s in segs) gr.draw(java.awt.geom.Line2D.Double(ix(s[0]), iy(s[1]), ix(s[2]), iy(s[3])))
+                    gr.dispose(); ImageIO.write(img, "png", pngFile)
+                }
+                val op = off.parts.filter { it.paths.isNotEmpty() }.map { it to geomOf(it) }.filter { !it.second.isEmpty && it.second.area > 0 }
+                    .filter { (_, gg) -> hypot(gg.centroid.x - kx, gg.centroid.y - ky) < 0.6 && kotlin.math.abs(gg.area - ka) < 0.05 * gg.area + 0.05 }.firstOrNull()
+                buildJsonObject {
+                    put("key", k); put("color", hit?.let { "%06x".format(it.second.thread.color and 0xFFFFFF) } ?: "")
+                    put("px", px(g?.centroid?.x ?: kx, minXu)); put("py", px(g?.centroid?.y ?: ky, minYu)); put("area", ka)
+                    put("origin", if (op?.first?.method == StitchTypeRule.Type.SATIN) "main" else "new")
+                    put("also", JsonArray(rulesOf.getValue(k).filter { it != "travel" }.distinct().map { JsonPrimitive(it) }))
+                    put("segments", segs.size); put("exposed_len_mm", "%.3f".format(segs.sumOf { segLen.getValue(it.joinToString(",") { v -> "%.1f".format(v) }) }).toDouble())
+                    put("min_dist_mm", "%.3f".format(segDist.values.min()).toDouble())
+                    put("segments_px", JsonArray(segs.map { s -> JsonArray(listOf(px(s[0], minXu), px(s[1], minYu), px(s[2], minXu), px(s[3], minYu)).map { JsonPrimitive(it) }) }))
+                    put("png", if (hit != null) pngFile.name else ""); put("png_origin_px", JsonArray(listOf(JsonPrimitive(x0), JsonPrimitive(y0))))
+                }
+            }
+            done.writeText(buildJsonObject { put("id", key); put("v3_log", JsonArray(NarrowSatin.Stats.v3Log.map { JsonPrimitive(it) })); put("rows", JsonArray(rows)) }.toString() + "\n")
+            println("TRAVELGUARD $key travel ${rows.size} mirror ${log.count { it[0] == "mirror" }.let { _ -> log.filter { it[0] == "mirror" }.map { it[1] }.distinct().size }} log ${log.size}"); System.out.flush()
+        }
+    }
+
     @JvmStatic fun main(args: Array<String>) {
+        if (args[0] == "travelguard") { travelGuard(File(args[1]), File(args[2]), args[3].split(',')); return }
+        if (args[0] == "rejcov") { rejCov(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "covgeom") { covGeom(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "coverage") { coverage(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "cellcheck") { // cellcheck <pes-dir> <out.json> <ids>: SewoutCheck cell peak of saved OFF/ON PES (no re-render)
