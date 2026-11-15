@@ -62,9 +62,17 @@ object SatinAltMeasure {
     private fun threadArea(lines: List<LineString>) = buffered(lines, THREAD_HALF_MM)
     /** Same definition as SatinCoverage.uncoveredAreaMm2 (finished needle segments, round-cap buffer), chunked. */
     private fun uncovered(region: org.locationtech.jts.geom.Geometry, lines: List<LineString>): Double {
-        var left = region
-        for (c in lines.chunked(2000)) left = diff(left, factory.createMultiLineString(c.toTypedArray()).buffer(SatinCoverage.allowedDistanceMm))
+        var left = polygonal(region, "uncovered region")
+        for (c in lines.chunked(2000)) left = polygonal(diff(left, polygonal(factory.createMultiLineString(c.toTypedArray()).buffer(SatinCoverage.allowedDistanceMm), "uncovered buffer")), "uncovered left")
         return left.area
+    }
+    /** Area parts only: OverlayNG refuses mixed-dimension input (45-milk-carton); lines/points have no area, so the measured area is unchanged. */
+    private fun polygonal(g: org.locationtech.jts.geom.Geometry, what: String): org.locationtech.jts.geom.Geometry {
+        if (g is org.locationtech.jts.geom.Polygonal) return g
+        val parts = (0 until g.numGeometries).map(g::getGeometryN)
+        val keep = parts.filterIsInstance<org.locationtech.jts.geom.Polygonal>()
+        System.err.println("polygonal($what): ${g.geometryType} with ${parts.groupingBy { it.geometryType }.eachCount()}, kept ${keep.size}")
+        return UnaryUnionOp.union(keep.map { it as org.locationtech.jts.geom.Geometry }) ?: factory.createPolygon()
     }
 
     fun metrics(result: VectorArt.Result, captured: VectorArt.Result, hoop: HoopSpec): JsonObject {
@@ -299,6 +307,9 @@ object SatinAltMeasure {
                 put("id", key); put("min_mm", JsonArray(listOf(JsonPrimitive(minX), JsonPrimitive(minY))))
                 put("off_tatami", JsonArray(offTatami.map { row(off, it) }))
                 put("src", JsonArray(srcRows.map { it.second }))
+                // Every SIMPLE attempt (last pieceLog line per piece over all rounds): key x,y,area (mm), status, reason.
+                put("attempts", JsonArray(engLog.map { (k, l) -> buildJsonObject { put("key", k); put("status", l.getOrElse(3) { "" }); put("reason", l.getOrElse(4) { "" }.take(300))
+                    put("px", "%.0f".format(px(l[0].toDouble(), minX)).toDouble()); put("py", "%.0f".format(px(l[1].toDouble(), minY)).toDouble()) } }))
                 put("v3_log", JsonArray(NarrowSatin.Stats.v3Log.map { JsonPrimitive(it) }))
                 put("engine_cov", JsonArray(NarrowSatin.Stats.pieceCoverage.map { (k, v) -> JsonPrimitive("$k=%.5f".format(v)) }))
                 put("v2_satin_spaces", JsonArray(spaces))
@@ -531,6 +542,27 @@ object SatinAltMeasure {
             }
             File(args[2]).also { require(!it.exists()) { "refusing to overwrite $it" } }.writeText(JsonArray(rows).toString() + "\n")
             return
+        }
+        if (args[0] == "gatecheck") { // gatecheck <pes-dir> <out.json> <ids>: quality-gate items of saved OFF/ON PES via SewoutCheck (no re-render)
+            val hoops = Json.parseToJsonElement(File("tools/samples/catalog.json").readText()).jsonObject.getValue("designs").jsonArray
+                .associate { it.jsonObject.getValue("id").jsonPrimitive.content to it.jsonObject.getValue("hoopMm").jsonArray.map { v -> v.jsonPrimitive.int } }
+            File(args[2]).also { require(!it.exists()) { "refusing to overwrite $it" } }
+            val rows = args[3].split(',').map { id ->
+                val hoop = mapOf(listOf(100, 100) to HoopSpec.H100, listOf(130, 180) to HoopSpec.H130x180)
+                    .getValue(hoops.getValue(if (id == "c29-dark58") "c29-mandala-lotus" else id))
+                buildJsonObject {
+                    put("id", id)
+                    for (m in NarrowSatin.Experiment.entries) {
+                        val f = File(args[1], "$id-${m.name}.pes"); if (!f.isFile) continue
+                        val r = SewoutCheck.checkPes(f.readBytes(), options = SewoutOptions(hoop = hoop, origin = DesignOrigin.APP_GENERATED))
+                        put(m.name, buildJsonObject { put("cell05_max", r.statistics.peakCellPenetrations)
+                            put("same_point_max", r.statistics.maximumConsecutiveNeedles); put("same_position_max", r.statistics.maximumConsecutivePositions)
+                            put("max_stitch_mm", "%.2f".format(r.statistics.maximumStitchMm).toDouble())
+                            put("blockers", r.severityCounts[Severity.BLOCKER] ?: 0); put("warnings", r.severityCounts[Severity.WARNING] ?: 0) })
+                    }
+                }
+            }
+            File(args[2]).writeText(JsonArray(rows).toString() + "\n"); println("GATECHECK ${rows.size}"); return
         }
         if (args[0] == "png") { // png <out> <id,...>: render saved OFF/ON PES (for runs made with SATIN_ALT_PNG=0)
             for (id in args[2].split(',')) for (m in NarrowSatin.Experiment.entries)
