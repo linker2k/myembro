@@ -656,6 +656,7 @@ object NarrowSatin {
             val (reject, cov) = gapRatioRejects(regionMm, needleLinesMm(candidatePattern(groups)))
             lastGap = (1 - cov) * regionMm.area
             if (reject) { val why = "uncovered %.3f%%".format(100 * (1 - cov)); reasons += why; captureRejected(regionMm, groups, why); return null }
+            logLengths(regionMm, groups)
             return groups
         }
         val gap = if (out > 0.0) Double.NaN else SatinCoverage.uncoveredAreaMm2(regionMm, groups)
@@ -664,7 +665,21 @@ object NarrowSatin {
         if (out > 0.0) reasons += "outside %.3fmm".format(out) else if (gap > gapTol) reasons += "coverage gap %.4fmm2".format(gap)
         if (out > 0.0 || gap > gapTol) { captureRejected(regionMm, groups, if (out > 0.0) "outside %.3fmm".format(out) else "coverage gap %.4fmm2".format(gap)); return null }
         dbg { "ACCEPTED" }
+        logLengths(regionMm, groups)
         return groups
+    }
+
+    /** Measurement only (D10 check): longest accepted-candidate segment per stitch class, by the routed stitch tags.
+     * top = both ends tagged satin_column without satin_column_underlay; underlay = end tagged satin_column_underlay;
+     * other = the rest (travel, connectors, jumps). Locks are not in the routed groups. Keyed by pieceKey. */
+    private fun logLengths(regionMm: Polygon, groups: List<StitchGroup>) {
+        var top = 0.0; var under = 0.0; var other = 0.0
+        for (g in groups) g.stitches.zipWithNext { a, b ->
+            val d = Units.pixelsToMm(hypot(b.x - a.x, b.y - a.y))
+            fun isTop(t: Set<String>) = "satin_column" in t && "satin_column_underlay" !in t
+            when { isTop(a.tags) && isTop(b.tags) -> top = maxOf(top, d); "satin_column_underlay" in b.tags -> under = maxOf(under, d); else -> other = maxOf(other, d) }
+        }
+        Stats.lenLog += "%s\t%.3f\t%.3f\t%.3f".format(pieceKey(regionMm), top, under, other)
     }
     /**
      * Measurement only (SATIN_ALT_CAPTUREREJ=1, user request 2026-11-15): candidates built with stitches and then
@@ -1051,6 +1066,8 @@ object NarrowSatin {
         val attempts = java.util.concurrent.ConcurrentHashMap<String, String>()
         /** SIMPLE v3 denials: rule, piece key, value. Not cleared by [reset] (renderSimple resets between rounds). */
         val v3Log = java.util.Collections.synchronizedList(mutableListOf<String>())
+        /** logLengths: "key\ttop\tunderlay\tother" mm, accepted candidates (later rounds/denials may drop some). */
+        val lenLog = java.util.Collections.synchronizedList(mutableListOf<String>())
         fun reset() { forkProbe.clear(); pieceCoverage.clear(); angles.clear(); bands.clear(); simpleLog.clear(); pieceLog.clear(); mixedPieces = 0; jumpRuleTatami = 0; jumpKeptPieces = 0; splitUndone = 0; splitWithJumps = 0 }
         fun record(sections: List<StrokeToSatin.Section>) {
             if (sections.size < 2) return

@@ -139,6 +139,7 @@ object SatinAltMeasure {
             put("attempts", JsonArray(NarrowSatin.Stats.attempts.entries.sortedBy { it.key }.map { (k, v) -> buildJsonObject {
                 put("key", k); put("status", v.substringBefore("\t")); put("reason", v.substringAfter("\t", "")) } }))
             put("v3_log", JsonArray(NarrowSatin.Stats.v3Log.map(::JsonPrimitive)))
+            put("len_log", JsonArray(NarrowSatin.Stats.lenLog.map(::JsonPrimitive)))
         }.toString() + "\n")
     }
 
