@@ -182,6 +182,24 @@ object SatinAltMeasure {
         }.toString() + "\n")
     }
 
+    /** Sample design as the measurement renders it: (art, width mm, hoop); c29-dark58 = c29's darkest fill colour at 58mm. */
+    fun loadDesign(input: File, key: String, manifest: List<JsonObject>, catalog: List<JsonObject>): Triple<VectorArt.Art, Double, HoopSpec> {
+        val id = if (key == "c29-dark58") "c29-mandala-lotus" else key
+        val entry = catalog.first { it.getValue("id").jsonPrimitive.content == id }
+        val sample = manifest.first { it.getValue("file") == entry.getValue("file") }
+        var art = VectorArt.parseSvg(File(input, "$id.svg").readText())
+        var fit = sample.getValue("fitMm").jsonArray.map { it.jsonPrimitive.double }
+        if (key == "c29-dark58") {
+            // Darkest fill colour only (luma), at 58mm.
+            val dark = art.shapes.mapNotNull { it.fill }.minBy { (it shr 16 and 255) * 299 + (it shr 8 and 255) * 587 + (it and 255) * 114 }
+            art = art.copy(shapes = art.shapes.filter { it.fill == dark }.map { it.copy(stroke = null) }); fit = listOf(58.0, 58.0)
+        }
+        val width = min(fit[0], fit[1] / VectorArt.aspectRatio(art))
+        val hoop = mapOf(listOf(100, 100) to HoopSpec.H100, listOf(130, 180) to HoopSpec.H130x180)
+            .getValue(entry.getValue("hoopMm").jsonArray.map { it.jsonPrimitive.int })
+        return Triple(art, width, hoop)
+    }
+
     fun metrics(result: VectorArt.Result, captured: VectorArt.Result, hoop: HoopSpec): JsonObject {
         val p = result.pattern
         // Same-colour moves: a stitch run ends at JUMP/TRIM; the next stitch in the same thread starts a new one.
@@ -1033,26 +1051,31 @@ object SatinAltMeasure {
         if (args[0] == "jumpcheck") { jumpCheck(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "travelcheck") { travelCheck(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "offcheck") { offCheck(File(args[1]), args[2].split(','), args.getOrNull(3)?.let(::File)); return }
-        val input = File(args[0]); val out = File(args[1]).apply { mkdirs() }
         val manifest = Json.parseToJsonElement(File("app/src/main/assets/samples/manifest.json").readText())
             .jsonObject.getValue("samples").jsonArray.map { it.jsonObject }
         val catalog = Json.parseToJsonElement(File("tools/samples/catalog.json").readText()).jsonObject.getValue("designs").jsonArray.map { it.jsonObject }
+        if (args[0] == "appcheck") {
+            // App default check (2026-11-23): VectorArt.renderApp (no env switches) vs saved ON PES of earlier runs.
+            // usage: appcheck <svg-dir> <out-dir> <keys> <ref-dir>[,<ref-dir>...] — first ref dir holding <key>-ON.pes wins.
+            val out = File(args[2]).apply { mkdirs() }; val refs = args[4].split(',').map(::File)
+            for (key in args[3].split(',')) {
+                val (art, width, hoop) = loadDesign(File(args[1]), key, manifest, catalog)
+                val t0 = System.nanoTime()
+                val r = VectorArt.renderApp(art, width, name = key, hoop = hoop)
+                val ms = (System.nanoTime() - t0) / 1_000_000
+                val pes = PesWriter.write(PesWriter.prepareForOutput(r.pattern), PesWriteSettings(hoop = HoopSpec.H130x180))
+                File(out, "$key-APP.pes").writeBytes(pes)
+                val ref = refs.map { File(it, "$key-ON.pes") }.firstOrNull { it.isFile }
+                val same = ref != null && ref.readBytes().contentEquals(pes)
+                println("APPCHECK $key ${if (same) "SAME" else "DIFF"} ref=${ref?.parentFile?.name} bytes=${pes.size} render_ms=$ms")
+            }
+            return
+        }
+        val input = File(args[0]); val out = File(args[1]).apply { mkdirs() }
         for (key in args[2].split(',')) {
             val done = File(out, "$key.json")
             if (done.isFile) { println("SKIP $key (done)"); continue }
-            val id = if (key == "c29-dark58") "c29-mandala-lotus" else key
-            val entry = catalog.first { it.getValue("id").jsonPrimitive.content == id }
-            val sample = manifest.first { it.getValue("file") == entry.getValue("file") }
-            var art = VectorArt.parseSvg(File(input, "$id.svg").readText())
-            var fit = sample.getValue("fitMm").jsonArray.map { it.jsonPrimitive.double }
-            if (key == "c29-dark58") {
-                // Darkest fill colour only (luma), at 58mm.
-                val dark = art.shapes.mapNotNull { it.fill }.minBy { (it shr 16 and 255) * 299 + (it shr 8 and 255) * 587 + (it and 255) * 114 }
-                art = art.copy(shapes = art.shapes.filter { it.fill == dark }.map { it.copy(stroke = null) }); fit = listOf(58.0, 58.0)
-            }
-            val width = min(fit[0], fit[1] / VectorArt.aspectRatio(art))
-            val hoop = mapOf(listOf(100, 100) to HoopSpec.H100, listOf(130, 180) to HoopSpec.H130x180)
-                .getValue(entry.getValue("hoopMm").jsonArray.map { it.jsonPrimitive.int })
+            val (art, width, hoop) = loadDesign(input, key, manifest, catalog)
             val row = buildJsonObject {
                 put("id", key); put("width_mm", "%.1f".format(width).toDouble())
                 for (mode in NarrowSatin.Experiment.entries) {
@@ -1061,7 +1084,8 @@ object SatinAltMeasure {
                     val guard = System.getenv("SATIN_ALT_GUARD") == "1" && mode == NarrowSatin.Experiment.ON
                     var shapesOn: Set<Int>? = null
                     NarrowSatin.Stats.reset(); NarrowSatin.Stats.v3Log.clear()
-                    val simpleGuard = System.getenv("SATIN_ALT_SIMPLEGUARD") == "1" && mode == NarrowSatin.Experiment.ON
+                    // App default since 2026-11-23 (VectorArt.renderApp); SATIN_ALT_SIMPLEGUARD=0 measures ON without the rules.
+                    val simpleGuard = System.getenv("SATIN_ALT_SIMPLEGUARD") != "0" && mode == NarrowSatin.Experiment.ON
                     var denied: Set<String> = emptySet()
                     val r = if (simpleGuard) NarrowSatin.renderSimple { m, deny -> NarrowSatin.Stats.reset(); denied = deny.toSet()
                             VectorArt.render(art, width, name = key, hoop = hoop, narrowSatin = m, narrowDeny = deny, captureRegions = true) }

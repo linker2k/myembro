@@ -55,8 +55,9 @@ class ShapeObject internal constructor(
     val regionOrder: List<String> = frozen(regions.map { it.id }),
     internal val photoSource: PhotoShapeSource? = null,
     private val rendered: Lazy<VectorArt.Result> = lazy {
-        val result = if(photoSource!=null) PhotoShapeRenderer.render(photoSource,regions,overrides,widthMm) else VectorArt.render(sourceArt, widthMm, name = name,
-            regionOverride = { input -> overrides[input.id]?.let { ShapeBlockRenderer.generate(input, it) } }, captureRegions = true)
+        val result = if(photoSource!=null) PhotoShapeRenderer.render(photoSource,regions,overrides,widthMm) else VectorArt.renderApp(sourceArt, widthMm, name = name,
+            // No override = the plain app render (an override lambda keeps every region on main's type choice).
+            regionOverride = if (overrides.isEmpty()) null else { input -> overrides[input.id]?.let { ShapeBlockRenderer.generate(input, it) } })
         if(overrides.isNotEmpty() && result.parts.map { it.regionId }.toSet() != regions.map { it.id }.toSet())
             throw BlockGenerationException(BlockGenerationKind.REGION_SET_CHANGED,"Override must not silently exclude another region")
         result
@@ -116,7 +117,7 @@ class ShapeObject internal constructor(
         fun fromArt(id: String, name: String, art: VectorArt.Art, widthMm: Double): ShapeObject {
             require(id.isNotBlank()) { "Shape object ID must not be blank" }
             val source = VectorArt.Art(frozen(art.viewBox), frozen(art.shapes), art.myThreads.copy(indices = java.util.Collections.unmodifiableSet(art.myThreads.indices.toSet())))
-            val rendered = VectorArt.render(source, widthMm, name = name, captureRegions = true)
+            val rendered = VectorArt.renderApp(source, widthMm, name = name)
             val regions = rendered.parts.mapIndexed { i, part ->
                 val type = when (part.method) {
                     StitchTypeRule.Type.TATAMI -> BlockStitch.Type.FILL

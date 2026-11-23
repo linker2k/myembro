@@ -51,14 +51,18 @@ object NarrowSatin {
      * unless SATIN_ALT_MAXW overrides it for the 6/8/10/12mm measurement; 12mm = P8 maximum stitch length. Main (OFF)
      * keeps StitchTypeRule.SATIN_MAX_MM.
      */
-    @Volatile var satinMaxMm: Double = System.getenv("SATIN_ALT_MAXW")?.toDoubleOrNull() ?: StitchTypeRule.SATIN_MAX_MM
+    @Volatile var satinMaxMm: Double = System.getenv("SATIN_ALT_MAXW")?.toDoubleOrNull() ?: DEFAULT_MAXW_MM
+    /** App default (user decisions D10 2026-11-16 MAXW = 10mm, final row width, inclusive; default switch 2026-11-23). */
+    const val DEFAULT_MAXW_MM = 10.0
+    /** App default since 2026-11-23 (user decision: SIMPLE v4 as the app default): "1" on, "0" off (measurement only), unset = [default]. */
+    private fun flag(name: String, default: Boolean): Boolean = when (System.getenv(name)) { "1" -> true; "0" -> false; else -> default }
     val OPEN_RADIUS_MM: Double get() = satinMaxMm / 2
     /**
      * D10 (2026-11-15) split satin, SATIN_ALT_SPLIT=1: variable-width satin pieces use Ink/Stitch's split stitches with
      * max_stitch_length_mm = [SPLIT_MAX_STITCH_MM] and random_split_phase = true; every other split value stays the
      * Ink/Stitch v3.3.0 default. Basis: Wilcom EmbroideryStudio Auto Split tip "7.00 mm to preserve the satin effect".
      */
-    @Volatile var split: Boolean = System.getenv("SATIN_ALT_SPLIT") == "1"
+    @Volatile var split: Boolean = flag("SATIN_ALT_SPLIT", true)
     const val SPLIT_MAX_STITCH_MM = 7.0
     fun satinParameters(): SatinParameters =
         if (split) SatinParameters(max_stitch_length_mm = SPLIT_MAX_STITCH_MM, random_split_phase = true) else SatinParameters()
@@ -464,7 +468,7 @@ object NarrowSatin {
 
     /** Band test (SATIN_ALT_BAND=1): a piece is satin only if every section passes. Limits = Ink/Stitch font columns'
      * p99 of the per-column p90 (FontBandMeasure, docs/experiments/satin-alt/font-band.tsv); set after measuring. */
-    @Volatile var bandFilter: Boolean = System.getenv("SATIN_ALT_BAND") == "1" || System.getenv("SATIN_ALT_SIMPLE") == "1"
+    @Volatile var bandFilter: Boolean = System.getenv("SATIN_ALT_BAND") == "1" || flag("SATIN_ALT_SIMPLE", true)
     // Ink/Stitch font satin columns with ≥ 20 rows (38212 columns, embroidery-fonts c7e3a05), p99 of the per-column p90
     // (font-band.tsv). Short columns are excluded: fonts use them as deliberate corner/miter pieces (e.g. the corner of "L").
     var BAND_NORMAL_P90 = 62.16
@@ -478,7 +482,7 @@ object NarrowSatin {
      * drops the absolute gap test ([gapTol], 0mm²) and rejects a candidate only when its uncovered share of the piece is
      * above [maxUncovered] (D4 definition: [sourceCoverage] with the 0.2mm half-width thread area of [candidatePattern]).
      */
-    @Volatile var gapRatio: Boolean = System.getenv("SATIN_ALT_GAPRATIO") == "1"
+    @Volatile var gapRatio: Boolean = flag("SATIN_ALT_GAPRATIO", true)
     /** [gapRatio] decision: (reject, coverage) for a piece and its needle segments (mm). */
     fun gapRatioRejects(regionMm: Geometry, lines: List<LineString>): Pair<Boolean, Double> =
         sourceCoverage(regionMm, lines).let { uncoveredTooHigh(it) to it }
@@ -501,7 +505,7 @@ object NarrowSatin {
      * SATIN_ALT_SIMPLE=1 (user decision 2026-11-12, scope option 1): variable-width satin only for a piece whose
      * centerline is one open line (2 ends, no branch) and that passes the band test; no opening split, no fork split.
      */
-    @Volatile var simpleMode: Boolean = System.getenv("SATIN_ALT_SIMPLE") == "1"
+    @Volatile var simpleMode: Boolean = flag("SATIN_ALT_SIMPLE", true)
 
     private var simpleLine: List<Coordinate>? = null
 
@@ -900,7 +904,7 @@ object NarrowSatin {
      * Measured basis: main's own satin over the source piece, tiger 8/8 and F-sheet 5/5 pieces > 1% uncovered
      * (max 37.9% / 31.2%; ~/myembro-private/reports/satin-cov-allsatin-*.json).
      */
-    @Volatile var judgeAll: Boolean = System.getenv("SATIN_ALT_JUDGEALL") == "1"
+    @Volatile var judgeAll: Boolean = flag("SATIN_ALT_JUDGEALL", true)
 
     /**
      * Satin candidate of one fill piece on the ON path. v4 ([judgeAll]): SIMPLE result or nothing (empty = the caller

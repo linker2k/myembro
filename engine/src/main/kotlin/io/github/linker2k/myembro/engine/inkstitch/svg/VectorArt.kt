@@ -260,6 +260,22 @@ object VectorArt {
             shape.fill?.let { DesignColor(it,fillGeometry(shape).area) },
             shape.stroke?.let { DesignColor(it,strokeGeometry(shape).area) }) },myThreads)
 
+    /**
+     * App rendering (user decision 2026-11-23: variable-width satin v4 is the app default). Same as the run126s9
+     * measurement: [NarrowSatin.renderSimple] (main render, then the SIMPLE v4 render re-run while its rules — mirror twin,
+     * exposed travel, D4 source coverage, mixed space — deny pieces), with captured regions. [render] with its default
+     * [NarrowSatin.Experiment.OFF] stays main's path. NarrowSatin keeps per-render state, so renders are serialised.
+     */
+    fun renderApp(art: Art, widthMm: Double, name: String = "Art",
+        regionOverride: ((RegionInput) -> StitchTypeRule.RegionStitches?)? = null,
+        hoop: io.github.linker2k.myembro.engine.edit.HoopSpec = io.github.linker2k.myembro.engine.edit.HoopSpec.H100,
+        myThreads: MyThreads = art.myThreads): Result = synchronized(NarrowSatin) {
+        NarrowSatin.Stats.v3Log.clear()
+        NarrowSatin.renderSimple { mode, deny -> NarrowSatin.Stats.reset()
+            render(art, widthMm, name = name, regionOverride = regionOverride, captureRegions = true, hoop = hoop,
+                myThreads = myThreads, narrowSatin = mode, narrowDeny = deny) }
+    }
+
     fun render(art: Art, widthMm: Double, rules: Rules = Rules(), name: String = "Art", removeOverlaps: Boolean = true,
         regionOverride: ((RegionInput) -> StitchTypeRule.RegionStitches?)? = null,
         captureRegions: Boolean = false, hoop: io.github.linker2k.myembro.engine.edit.HoopSpec = io.github.linker2k.myembro.engine.edit.HoopSpec.H100,
