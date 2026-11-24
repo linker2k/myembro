@@ -1054,6 +1054,24 @@ object SatinAltMeasure {
         val manifest = Json.parseToJsonElement(File("app/src/main/assets/samples/manifest.json").readText())
             .jsonObject.getValue("samples").jsonArray.map { it.jsonObject }
         val catalog = Json.parseToJsonElement(File("tools/samples/catalog.json").readText()).jsonObject.getValue("designs").jsonArray.map { it.jsonObject }
+        if (args[0] == "rendertime") {
+            // Wall time of one render per JVM (2026-11-24): OFF = main's path as ShapeObject called it before (captureRegions),
+            // APP = the same steps as VectorArt.renderApp with a counter on the render calls (ON renders = guard rounds).
+            // usage: rendertime <svg-dir> <out-dir> <key> <OFF|APP>; prints one TSV line, writes <key>-T<mode>.pes.
+            val (art, width, hoop) = loadDesign(File(args[1]), args[3], manifest, catalog); val key = args[3]
+            var renders = 0; var onRenders = 0
+            val t0 = System.nanoTime()
+            val r = if (args[4] == "OFF") VectorArt.render(art, width, name = key, hoop = hoop, captureRegions = true).also { renders = 1 }
+                else synchronized(NarrowSatin) { NarrowSatin.Stats.v3Log.clear()
+                    NarrowSatin.renderSimple { mode, deny -> NarrowSatin.Stats.reset(); renders++; if (mode == NarrowSatin.Experiment.ON) onRenders++
+                        VectorArt.render(art, width, name = key, regionOverride = null, captureRegions = true, hoop = hoop, myThreads = art.myThreads, narrowSatin = mode, narrowDeny = deny) } }
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            val pes = PesWriter.write(PesWriter.prepareForOutput(r.pattern), PesWriteSettings(hoop = HoopSpec.H130x180))
+            File(args[2], "$key-T${args[4]}.pes").writeBytes(pes)
+            val denied = NarrowSatin.Stats.v3Log.map { it.split("\t")[1] }.toSet().size
+            println("RENDERTIME\t$key\t${args[4]}\t$ms\t$renders\t${if (args[4] == "OFF") "" else onRenders}\t${if (args[4] == "OFF") "" else denied}\t${pes.size}")
+            return
+        }
         if (args[0] == "appcheck") {
             // App default check (2026-11-23): VectorArt.renderApp (no env switches) vs saved ON PES of earlier runs.
             // usage: appcheck <svg-dir> <out-dir> <keys> <ref-dir>[,<ref-dir>...] — first ref dir holding <key>-ON.pes wins.
