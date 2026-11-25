@@ -63,6 +63,11 @@ object NarrowSatin {
      * Ink/Stitch v3.3.0 default. Basis: Wilcom EmbroideryStudio Auto Split tip "7.00 mm to preserve the satin effect".
      */
     @Volatile var split: Boolean = flag("SATIN_ALT_SPLIT", true)
+    /**
+     * D11 speed (2026-11-26): measurement-only records (Stats.pieceCoverage, simpleLog, bands, angles, lenLog) are
+     * computed only when true; they never feed generation. SatinAltMeasure sets it; the app keeps false.
+     */
+    @Volatile var measure: Boolean = flag("SATIN_ALT_MEASURE", false)
     const val SPLIT_MAX_STITCH_MM = 7.0
     fun satinParameters(): SatinParameters =
         if (split) SatinParameters(max_stitch_length_mm = SPLIT_MAX_STITCH_MM, random_split_phase = true) else SatinParameters()
@@ -577,7 +582,7 @@ object NarrowSatin {
         val c = regionMm.centroid
         Stats.pieceLog.add("%.2f\t%.2f\t%.2f\t%s\t%s".format(c.x, c.y, regionMm.area, if (made != null) "accepted" else "rejected", reasons.distinct().joinToString("; ")))
         if (captureRejected) Stats.attempts["%.2f,%.2f,%.1f".format(c.x, c.y, regionMm.area)] = (if (made != null) "accepted" else "rejected") + "\t" + reasons.distinct().joinToString("; ")
-        if (made != null && simpleMode) Stats.pieceCoverage["%.2f,%.2f,%.1f".format(c.x, c.y, regionMm.area)] = coverage(regionMm, made)
+        if (made != null && simpleMode && measure) Stats.pieceCoverage["%.2f,%.2f,%.1f".format(c.x, c.y, regionMm.area)] = coverage(regionMm, made)
         return made
     }
 
@@ -594,7 +599,7 @@ object NarrowSatin {
         val bandFilter = bandFilter && !forkProbe
         if (simpleMode && !forkProbe) {
             val (chain, why) = simpleChain(regionMm, centerlines(regionMm))
-            Stats.simpleLog.add("%.1f\t%.1f\t%.1f\t%s".format(regionMm.centroid.x, regionMm.centroid.y, regionMm.area, why))
+            if (measure) Stats.simpleLog.add("%.1f\t%.1f\t%.1f\t%s".format(regionMm.centroid.x, regionMm.centroid.y, regionMm.area, why))
             if (chain == null) { dbg { "simple: $why" }; reasons += "one-stroke: $why"; return null }
             // Qualification is topology (one stroke); construction stays as before: a stroke bent at a corner (raw lines
             // joined across the corner gap) is still sewn as one column per raw line (fork split), which covers the corner.
@@ -618,15 +623,15 @@ object NarrowSatin {
                     it.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) }
                 val band = worst.isEmpty() || worst.all { it.normalP90 <= BAND_NORMAL_P90 && it.ratioP90 <= BAND_RATIO_P90 && it.turnP90 <= BAND_TURN_P90 && it.turnWin5Max <= bandWinLimit }
                 val c = regionMm.centroid
-                val joints = SatinBand.jointAngles(lastSections.map { Triple(it.left, it.right, it.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) })
-                Stats.bands += Stats.Band(c.x, c.y, regionMm.area, worst.maxOfOrNull { it.normalP90 } ?: 0.0, worst.maxOfOrNull { it.ratioP90 } ?: 0.0,
+                val joints = if (measure || forkProbe) SatinBand.jointAngles(lastSections.map { Triple(it.left, it.right, it.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) }) else emptyList()
+                if (measure) Stats.bands += Stats.Band(c.x, c.y, regionMm.area, worst.maxOfOrNull { it.normalP90 } ?: 0.0, worst.maxOfOrNull { it.ratioP90 } ?: 0.0,
                     worst.maxOfOrNull { it.turnP90 } ?: 0.0, bandFilter && !band, "on", joints.maxOrNull() ?: 0.0, joints.size, worst.maxOfOrNull { it.turnWin5Max } ?: 0.0,
                     worst.maxOfOrNull { it.widthMax } ?: 0.0, worst.maxOfOrNull { it.widthP90 } ?: 0.0, worst.minOfOrNull { it.curveRatioP10 } ?: Double.POSITIVE_INFINITY)
                 if (bandFilter && !band) { dbg { "not a band: $worst" }
                     reasons += "band: turn %.1f ratio %.2f normal %.1f win5 %.1f".format(worst.maxOf { it.turnP90 }, worst.maxOf { it.ratioP90 }, worst.maxOf { it.normalP90 }, worst.maxOf { it.turnWin5Max }); captureRejected(regionMm, made, reasons.last()); continue }
                 if (forkProbe) Stats.forkProbe[probeKey] = "band=${if (band) 1 else 0}\tjoints=${joints.size}\tsections=${lastSections.size}\tlines=${lines.size}\t" +
                     "normal=%.1f ratio=%.2f turn=%.1f".format(worst.maxOfOrNull { it.normalP90 } ?: 0.0, worst.maxOfOrNull { it.ratioP90 } ?: 0.0, worst.maxOfOrNull { it.turnP90 } ?: 0.0)
-                dbg { "variant phase=$phase reversed=$reversed" }; Stats.record(lastSections); if (usedJump) Stats.jumpKeptPieces++
+                dbg { "variant phase=$phase reversed=$reversed" }; if (measure) Stats.record(lastSections); if (usedJump) Stats.jumpKeptPieces++
                 return made.map { g -> g.copy(stitches = g.stitches.map { st -> st.copy(tags = st.tags + "myembro.satin") }) }
             }
         }
@@ -704,6 +709,7 @@ object NarrowSatin {
      * top = both ends tagged satin_column without satin_column_underlay; underlay = end tagged satin_column_underlay;
      * other = the rest (travel, connectors, jumps). Locks are not in the routed groups. Keyed by pieceKey. */
     private fun logLengths(regionMm: Polygon, groups: List<StitchGroup>) {
+        if (!measure) return
         var top = 0.0; var under = 0.0; var other = 0.0
         for (g in groups) g.stitches.zipWithNext { a, b ->
             val d = Units.pixelsToMm(hypot(b.x - a.x, b.y - a.y))
@@ -868,14 +874,29 @@ object NarrowSatin {
 
     /** Fill-travel segments (Ink/Stitch "travel" tag) of a group list that are not covered by later same-colour needle
      * segments (SatinCoverage 0.27mm); key = rounded endpoints, value = (segment in mm, thread colour). */
-    fun uncoveredFillTravel(groups: List<StitchGroup>): Map<String, Pair<LineString, Int?>> {
-        fun mm(x: Stitch) = Coordinate(Units.pixelsToMm(x.x), Units.pixelsToMm(x.y))
-        data class Seg(val gi: Int, val si: Int, val line: LineString)
-        val tree = org.locationtech.jts.index.strtree.STRtree(); val travel = ArrayList<Seg>()
-        groups.forEachIndexed { gi, g -> g.stitches.zipWithNext().forEachIndexed { si, (x, y) -> if (!y.jump) {
-            val l = factory.createLineString(arrayOf(mm(x), mm(y))); tree.insert(l.envelopeInternal, Seg(gi, si, l)); if ("travel" in y.tags) travel += Seg(gi, si, l) } } }
+    fun uncoveredFillTravel(groups: List<StitchGroup>): Map<String, Pair<LineString, Int?>> = TravelCover(groups).uncovered(null)
+
+    /**
+     * [uncoveredFillTravel] with the segment index built once (D11 speed, 2026-11-26). [uncovered] with a key filter
+     * evaluates only the travel segments whose key passes; every evaluated segment gets the same test, in the same
+     * order and with the same map writes as the full call, so the returned entries equal the full result's entries
+     * for those keys.
+     */
+    class TravelCover(private val groups: List<StitchGroup>) {
+        private data class Seg(val gi: Int, val si: Int, val line: LineString)
+        private val tree = org.locationtech.jts.index.strtree.STRtree(); private val travel = ArrayList<Seg>()
+        init {
+            fun mm(x: Stitch) = Coordinate(Units.pixelsToMm(x.x), Units.pixelsToMm(x.y))
+            groups.forEachIndexed { gi, g -> g.stitches.zipWithNext().forEachIndexed { si, (x, y) -> if (!y.jump) {
+                val l = factory.createLineString(arrayOf(mm(x), mm(y))); tree.insert(l.envelopeInternal, Seg(gi, si, l)); if ("travel" in y.tags) travel += Seg(gi, si, l) } } }
+        }
+        private fun key(t: Seg): String { val a = t.line.getCoordinateN(0); val b = t.line.getCoordinateN(1); return "%.1f,%.1f,%.1f,%.1f".format(a.x, a.y, b.x, b.y) }
+        /** Travel segments (line, colour) per key, in sewing order. */
+        fun segments(): Map<String, List<Pair<LineString, Int?>>> = travel.groupBy(::key).mapValues { (_, v) -> v.map { it.line to groups[it.gi].color?.color } }
+        fun uncovered(keys: Set<String>?): Map<String, Pair<LineString, Int?>> {
         val out = LinkedHashMap<String, Pair<LineString, Int?>>()
         for (t in travel) {
+            if (keys != null && key(t) !in keys) continue
             val env = org.locationtech.jts.geom.Envelope(t.line.envelopeInternal).apply { expandBy(SatinCoverage.allowedDistanceMm) }
             @Suppress("UNCHECKED_CAST")
             val later = (tree.query(env) as List<Seg>).filter { (it.gi > t.gi || (it.gi == t.gi && it.si > t.si)) && groups[it.gi].color == groups[t.gi].color }.map { it.line }
@@ -886,6 +907,7 @@ object NarrowSatin {
             }
         }
         return out
+        }
     }
 
     /**
@@ -946,8 +968,32 @@ object NarrowSatin {
     fun sourceCoverage(regionMm: Geometry, lines: List<LineString>): Double {
         if (regionMm.area <= 0) return 1.0
         if (lines.isEmpty()) return 0.0
+        val memo = covMemo
+        val key = memo?.let { CovKey.of(regionMm, lines) }
+        if (key != null) memo[key]?.let { return it }
         val thread = UnaryUnionOpHelper.union(lines.chunked(2000).map { factory.createMultiLineString(it.toTypedArray()).buffer(THREAD_HALF_MM) })
-        return org.locationtech.jts.operation.overlayng.OverlayNGRobust.overlay(regionMm, thread, org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION).area / regionMm.area
+        val v = org.locationtech.jts.operation.overlayng.OverlayNGRobust.overlay(regionMm, thread, org.locationtech.jts.operation.overlayng.OverlayNG.INTERSECTION).area / regionMm.area
+        if (key != null) memo[key] = v
+        return v
+    }
+
+    /**
+     * D11 speed (2026-11-26): [sourceCoverage] results inside one [renderSimple] (its renders repeat the same pieces with
+     * the same candidates across rounds). Key = the exact inputs: piece WKB (x, y doubles) and every line's coordinates
+     * in order, so a hit returns the value the same computation gave.
+     */
+    @Volatile private var covMemo: HashMap<CovKey, Double>? = null
+    private class CovKey(val region: ByteArray, val lines: DoubleArray) {
+        private val hash = 31 * region.contentHashCode() + lines.contentHashCode()
+        override fun hashCode() = hash
+        override fun equals(other: Any?) = other is CovKey && other.hash == hash && other.region.contentEquals(region) && other.lines.contentEquals(lines)
+        companion object {
+            fun of(regionMm: Geometry, lines: List<LineString>): CovKey {
+                val n = lines.sumOf { 1 + 2 * it.numPoints }; val a = DoubleArray(n); var i = 0
+                for (l in lines) { a[i++] = l.numPoints.toDouble(); for (c in l.coordinates) { a[i++] = c.x; a[i++] = c.y } }
+                return CovKey(org.locationtech.jts.io.WKBWriter(2).write(regionMm), a)
+            }
+        }
     }
 
     /** Pre-lock estimate (measurement only, Stats.pieceCoverage): share of [regionMm] covered by the thread area (needle segments buffered by [THREAD_HALF_MM]) of [groups] (px). */
@@ -986,8 +1032,17 @@ object NarrowSatin {
     }
 
     fun renderSimple(render: (Experiment, Set<String>) -> VectorArt.Result): VectorArt.Result {
+        val memo = HashMap<CovKey, Double>(); covMemo = memo
+        try { return renderSimpleInner(render) } finally { covMemo = null }
+    }
+
+    private fun renderSimpleInner(render: (Experiment, Set<String>) -> VectorArt.Result): VectorArt.Result {
         val off = render(Experiment.OFF, emptySet())
-        val offUncovered = uncoveredFillTravel(lastGroups).keys
+        // (b) on OFF is evaluated lazily, only for keys rule (b) asks about (D11 speed; same per-key result).
+        val offCover = TravelCover(lastGroups); val offKnown = HashMap<String, Boolean>()
+        fun offUncovered(k: String): Boolean = offKnown[k] ?: false
+        fun offAsk(keys: Set<String>) { val todo = keys.filter { it !in offKnown }.toSet(); if (todo.isEmpty()) return
+            val hit = offCover.uncovered(todo).keys; for (k in todo) offKnown[k] = k in hit }
         Stats.ruleCoverage.clear()
         fun geom(part: VectorArt.Part) = io.github.linker2k.myembro.engine.geometry.PolygonRegion.fromPaths(part.paths, io.github.linker2k.myembro.engine.geometry.FillRule.EVEN_ODD).geometry
         val offTatami = off.parts.filter { it.method == StitchTypeRule.Type.TATAMI && it.paths.isNotEmpty() }.map(::geom).filter { !it.isEmpty && it.area > 0 }
@@ -1010,8 +1065,17 @@ object NarrowSatin {
                 if (twin != null && accepted.none { (x2, y2, a2) -> hypot(x2 - twin.first.x, y2 - twin.first.y) < 0.6 && abs(a2 - twin.second) < 0.05 * twin.second }) { newDeny += key; Stats.v3Log += "mirror\t$key" }
             }
             // (b) newly uncovered fill travel next to a satin part of the same colour
-            val nowUncovered = uncoveredFillTravel(lastGroups)
-            for ((k, v) in nowUncovered) if (k !in offUncovered) {
+            // Only keys with a travel segment that passes the rule's own satin-part test below can change the result.
+            val dist = SatinCoverage.allowedDistanceMm + 0.2
+            val partTree = org.locationtech.jts.index.strtree.STRtree()
+            satinParts.forEach { pg -> partTree.insert(Envelope(pg.second.envelopeInternal).apply { expandBy(dist) }, pg) }
+            val nowCover = TravelCover(lastGroups)
+            val relevant = nowCover.segments().filter { (_, segs) -> segs.any { (seg, color) ->
+                @Suppress("UNCHECKED_CAST") (partTree.query(seg.envelopeInternal) as List<Pair<VectorArt.Part, Geometry>>)
+                    .any { (part, g) -> part.thread.color == color && g.distance(seg) <= dist } } }.keys
+            val nowUncovered = nowCover.uncovered(relevant)
+            offAsk(nowUncovered.keys)
+            for ((k, v) in nowUncovered) if (!offUncovered(k)) {
                 val (seg, color) = v
                 for ((part, g) in satinParts) if (part.thread.color == color && g.distance(seg) <= SatinCoverage.allowedDistanceMm + 0.2) {
                     val c = g.centroid

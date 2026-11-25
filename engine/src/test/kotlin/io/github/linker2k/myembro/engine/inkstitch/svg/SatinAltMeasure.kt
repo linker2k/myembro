@@ -891,6 +891,8 @@ object SatinAltMeasure {
     }
 
     @JvmStatic fun main(args: Array<String>) {
+        // Measurement records on (D11 2026-11-26); appcheck/rendertime measure the app path, which keeps them off.
+        NarrowSatin.measure = args[0] != "appcheck" && args[0] != "rendertime"
         if (args[0] == "travelguard") { travelGuard(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "rejcov") { rejCov(File(args[1]), File(args[2]), args[3].split(',')); return }
         if (args[0] == "covgeom") { covGeom(File(args[1]), File(args[2]), args[3].split(',')); return }
