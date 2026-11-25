@@ -12,7 +12,8 @@ class ShapeObjectTest {
     private fun fixture(path: String) = File("src/test/resources/$path").readText()
     private fun parity(svg: String, name: String, width: Double): ShapeObject {
         val art = VectorArt.parseSvg(svg)
-        val legacy = VectorArt.render(art, width, name = name)
+        // App default since 2026-11-23 (variable-width satin v4): ShapeObject renders through VectorArt.renderApp.
+        val legacy = VectorArt.renderApp(art, width, name = name)
         val shape = ShapeObject.fromArt("shape", name, art, width)
         val actual = shape.localPattern()
         assertEquals(legacy.pattern.stitches, actual.stitches)

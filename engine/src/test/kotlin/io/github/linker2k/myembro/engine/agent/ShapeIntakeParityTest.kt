@@ -31,7 +31,7 @@ class ShapeIntakeParityTest {
         val resolver = BundledEmojiResolver()
         val emoji = resolver.catalog.emoji.single { it.id == "red-heart" }
         val svg = resolver.localSvg(emoji)!!.toString(Charsets.UTF_8)
-        val before = VectorArt.render(VectorArt.parseSvg(svg), 30.0, name = emoji.name).pattern
+        val before = VectorArt.renderApp(VectorArt.parseSvg(svg), 30.0, name = emoji.name).pattern // app default since 2026-11-23
         parity(EmojiPreparation(resolver).prepare(emoji.id, HoopSpec.H100, 30.0), emoji.name, before)
     }
     @Test fun svgPreparationAndAiImportPreserveStitchesHolesAndPlacement() {

@@ -1056,6 +1056,19 @@ object SatinAltMeasure {
         val manifest = Json.parseToJsonElement(File("app/src/main/assets/samples/manifest.json").readText())
             .jsonObject.getValue("samples").jsonArray.map { it.jsonObject }
         val catalog = Json.parseToJsonElement(File("tools/samples/catalog.json").readText()).jsonObject.getValue("designs").jsonArray.map { it.jsonObject }
+        if (args[0] == "partdiff") {
+            // Test expectation basis (2026-11-26): per region, main (VectorArt.render) vs app default (renderApp) method.
+            // usage: partdiff <svg-file> <width-mm>[,<width-mm>...]
+            val art = VectorArt.parseSvg(File(args[1]).readText())
+            for (w in args[2].split(',').map { it.toDouble() }) {
+                val off = VectorArt.render(art, w, captureRegions = true); val app = VectorArt.renderApp(art, w)
+                println("PARTDIFF\twidth=$w\tstitches off=${off.pattern.stitches.size} app=${app.pattern.stitches.size}")
+                val am = app.parts.associateBy { it.regionId }
+                for (p in off.parts) { val q = am[p.regionId]
+                    println("PART\t$w\t${p.regionId}\t${p.role}\t%06x\t%.2fmm2\toff=${p.method}\tapp=${q?.method}${if (q?.method != p.method) "\tCHANGED" else ""}".format(p.thread.color and 0xFFFFFF, p.areaMm2)) }
+            }
+            return
+        }
         if (args[0] == "rendertime") {
             // Wall time of one render per JVM (2026-11-24): OFF = main's path as ShapeObject called it before (captureRegions),
             // APP = the same steps as VectorArt.renderApp with a counter on the render calls (ON renders = guard rounds).

@@ -36,8 +36,8 @@
         "success": true,
         "code": null,
         "sewout": "PASS",
-        "stitchCount": 1000,
-        "pesSha256": "f7f70c021c175c1c5d4c9635ede432fe897d0add6564e992f70c1336a3024e25",
+        "stitchCount": 894,
+        "pesSha256": "cdf85b19a4c4527135520ee2da8b6dfd6daf5b115257296b2902fd1aba987359",
         "released": true,
         "unchanged": false,
         "undoCount": 1
