@@ -1064,7 +1064,14 @@ object SatinAltMeasure {
             val r = if (args[4] == "OFF") VectorArt.render(art, width, name = key, hoop = hoop, captureRegions = true).also { renders = 1 }
                 else synchronized(NarrowSatin) { NarrowSatin.Stats.v3Log.clear()
                     NarrowSatin.renderSimple { mode, deny -> NarrowSatin.Stats.reset(); renders++; if (mode == NarrowSatin.Experiment.ON) onRenders++
-                        VectorArt.render(art, width, name = key, regionOverride = null, captureRegions = true, hoop = hoop, myThreads = art.myThreads, narrowSatin = mode, narrowDeny = deny) } }
+                        val s0 = System.currentTimeMillis()
+                        VectorArt.render(art, width, name = key, regionOverride = null, captureRegions = true, hoop = hoop, myThreads = art.myThreads, narrowSatin = mode, narrowDeny = deny)
+                            .also { val s1 = System.currentTimeMillis()
+                                // Profile marks (2026-11-25): epoch ms of each render, for JFR sample attribution; pieces = SIMPLE attempts logged.
+                                println("RENDERMARK\t$key\t$renders\t$mode\t$s0\t$s1\t${s1 - s0}\tdeny=${deny.size}\tpieces=${NarrowSatin.Stats.pieceLog.size}" +
+                                    "\taccepted=${NarrowSatin.Stats.pieceLog.count { it.split("\t")[3] == "accepted" }}\treasons=${NarrowSatin.Stats.pieceLog.sumOf { l -> l.split("\t")[4].split("; ").count { it.isNotEmpty() } }}")
+                                System.out.flush() } } }
+                .also { println("GUARDEND\t${System.currentTimeMillis()}") }
             val ms = (System.nanoTime() - t0) / 1_000_000
             val pes = PesWriter.write(PesWriter.prepareForOutput(r.pattern), PesWriteSettings(hoop = HoopSpec.H130x180))
             File(args[2], "$key-T${args[4]}.pes").writeBytes(pes)
