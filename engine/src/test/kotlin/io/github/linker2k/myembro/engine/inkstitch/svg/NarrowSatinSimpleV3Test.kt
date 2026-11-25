@@ -119,8 +119,10 @@ class NarrowSatinJudgeAllTest {
     }
 
     @Test fun mainTatamiRegionIsOfferedToVariableSatinInV4() {
-        // A 6mm-wide bar: main sews it as tatami; v4 offers it to SIMPLE first (a piece log entry), before v4 it is not offered.
-        val art = VectorArt.parseSvg("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><path fill="#224488" d="M5 17H35V23H5Z"/></svg>""")
+        // A 12mm-wide bar: main sews it as tatami; v4 offers it to SIMPLE first (a piece log entry), before v4 it is not offered.
+        // 12mm > MAXW 10mm (user decision D10): the ON path classifies with satinMaxMm = MAXW, so the earlier 6mm bar
+        // (a fixture from the 6mm limit) became a satin candidate even before v4.
+        val art = VectorArt.parseSvg("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><path fill="#224488" d="M5 14H35V26H5Z"/></svg>""")
         assertEquals(StitchTypeRule.Type.TATAMI, VectorArt.render(art, 40.0).parts.single { it.paths.isNotEmpty() }.method)
         fun offered(judgeAll: Boolean) = with(judgeAll) { NarrowSatin.Stats.reset(); VectorArt.render(art, 40.0, narrowSatin = NarrowSatin.Experiment.ON); NarrowSatin.Stats.pieceLog.isNotEmpty() }
         assertFalse(offered(false))
