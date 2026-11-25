@@ -542,6 +542,8 @@ object NarrowSatin {
         // Join lines that meet end to end with no third line there (degree-2 node: a corner such as a V apex, not a
         // branch); then join at forks as [chains] does.
         val work = lines.map { it.toMutableList() }.toMutableList()
+        // D11 speed (2026-11-26): the piece buffer is the same for every end pair; built once per call, on first use.
+        val inside by lazy { org.locationtech.jts.geom.prep.PreparedGeometryFactory.prepare(regionMm.buffer(1e-6)) }
         var merged = true
         while (merged && work.size > 1) {
             merged = false
@@ -550,7 +552,7 @@ object NarrowSatin {
                     // Meeting ends, or ends of a band bent at a sharp corner (AutoTrace leaves a gap there): the straight
                     // segment between them stays inside the piece and no third line end is nearer than that gap.
                     val gap = aEnd.distance(bEnd)
-                    if (gap >= NODE_MM && !regionMm.buffer(1e-6).covers(factory.createLineString(arrayOf(aEnd, bEnd)))) continue
+                    if (gap >= NODE_MM && !inside.covers(factory.createLineString(arrayOf(aEnd, bEnd)))) continue
                     val others = work.indices.filter { it != i && it != j }.flatMap { listOf(work[it].first(), work[it].last()) }
                     if (others.any { it.distance(aEnd) <= maxOf(gap, NODE_MM) || it.distance(bEnd) <= maxOf(gap, NODE_MM) }) continue
                     val a = if (ai == 1) work[i] else work[i].reversed()
