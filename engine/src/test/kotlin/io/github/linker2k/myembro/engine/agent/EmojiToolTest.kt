@@ -102,7 +102,7 @@ class EmojiToolTest {
         assertEquals(before.project,session.project)
         assertTrue(controller.dispatch("commit_edit_turn",args("""{"transactionId":"t","expectedRevision":"0"}""")).ok)
         val e=resolver.catalog.emoji.single {it.id=="red-heart"}
-        val expected=VectorArt.render(VectorArt.parseSvg(resolver.localSvg(e)!!.toString(Charsets.UTF_8)),20.0,name=e.name).pattern
+        val expected=VectorArt.renderApp(VectorArt.parseSvg(resolver.localSvg(e)!!.toString(Charsets.UTF_8)),20.0,name=e.name).pattern // app default since 2026-11-23
         val actual=(session.project.find("heart") as ShapeObject).localPattern()
         assertEquals(expected.stitches,actual.stitches);assertEquals(expected.threads,actual.threads)
         // A ShapeObject rerenders with its chosen layer name; sewing geometry stays unchanged.

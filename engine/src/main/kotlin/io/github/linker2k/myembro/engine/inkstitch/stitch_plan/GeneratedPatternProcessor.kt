@@ -47,7 +47,11 @@ object GeneratedPatternProcessor {
         val source = if (omitZeroLengthMotions) encodeSource(stripGeneratedLocks(
             processed.pattern.copy(metadata = markedMetadata(processed)))) else null
         if (omitZeroLengthMotions) processed = nonzeroMotions(processed)
-        stitchOwners?.addAll(processed.pattern.stitches.indices.map { processed.owners[it] })
+        if (MeasureTags.enabled) {
+            val raw = processed.pattern.stitches.indices.map { processed.owners[it] }
+            MeasureTags.last = raw.map { it?.substringAfter(MeasureTags.SEP) ?: "inserted" }
+            stitchOwners?.addAll(raw.map { o -> o?.substringBefore(MeasureTags.SEP)?.ifEmpty { null } })
+        } else stitchOwners?.addAll(processed.pattern.stitches.indices.map { processed.owners[it] })
         val policy = if (source != null) mapOf(NONZERO_MOTIONS_KEY to "true", SOURCE_STITCHES_KEY to source) else emptyMap()
         return processed.pattern.copy(metadata = markedMetadata(processed) + policy +
             (SEWING_OPTIONS_KEY to SewingOptions().toJson()))
@@ -335,7 +339,9 @@ object GeneratedPatternProcessor {
                         active?.let { commandAnchors[index] = it.endX to it.endY }
                         afterTerminator = true
                     }
-                    stitch.tags.firstOrNull { it.startsWith("myembro.region:") }?.removePrefix("myembro.region:")?.let { owners[index] = it }
+                    val region = stitch.tags.firstOrNull { it.startsWith("myembro.region:") }?.removePrefix("myembro.region:")
+                    if (MeasureTags.enabled) owners[index] = (region ?: "") + MeasureTags.SEP + MeasureTags.kind(stitch)
+                    else region?.let { owners[index] = it }
                     if (stitch.isLock && command == Command.STITCH) locks += index
                     index++
                     previous = command

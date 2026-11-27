@@ -68,6 +68,13 @@ object RegionSatin {
             StrokeToSatin.convertPathToSatin(started, widthPx)?.let(StrokeToSatin::filteredRungs)
         }
         if (sections.isEmpty()) return null
+        if (NarrowSatin.Stats.logOff) { // exp/satin-alt measurement only (SATIN_ALT_BANDLOG=1); never changes output
+            val worst = sections.mapNotNull { SatinBand.summary(it.left, it.right, it.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) }
+            val c = regionMm.centroid
+            NarrowSatin.Stats.bands += NarrowSatin.Stats.Band(c.x, c.y, regionMm.area, worst.maxOfOrNull { it.normalP90 } ?: 0.0,
+                worst.maxOfOrNull { it.ratioP90 } ?: 0.0, worst.maxOfOrNull { it.turnP90 } ?: 0.0, false, "off",
+                SatinBand.jointAngles(sections.map { s -> Triple(s.left, s.right, s.rungs.map { r -> io.github.linker2k.myembro.engine.inkstitch.elements.SatinColumn.Rung(r.first, r.second) }) }).let { it.maxOrNull() ?: 0.0 })
+        }
         // App-generated satin: default underlay chosen by the measured median width.
         val routed = AutoSatin.route(sections, thread, io.github.linker2k.myembro.engine.inkstitch.elements.SatinUnderlayPolicy
             .withDefault(parameters, Units.pixelsToMm(widthPx)))

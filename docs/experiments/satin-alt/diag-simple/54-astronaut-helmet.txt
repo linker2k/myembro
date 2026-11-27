@@ -1,0 +1,34 @@
+== OFF uncovered travel total 190.94 mm in 728 segments
+   kind fill-travel: 187.57 mm, 725 segments
+   kind move: 3.38 mm, 3 segments
+   move 2.13mm uncovered of 2.40mm at (-27.10,-4.26)->(-25.53,-2.44) group 33 thread ffd15c00
+   fill-travel 2.10mm uncovered of 2.37mm at (-4.52,45.25)->(-2.15,45.40) group 1 thread ff0e1f7c
+   fill-travel 2.10mm uncovered of 2.37mm at (-2.15,45.40)->(0.21,45.44) group 1 thread ff0e1f7c
+   fill-travel 2.10mm uncovered of 2.37mm at (0.21,45.44)->(2.58,45.36) group 1 thread ff0e1f7c
+   fill-travel 2.10mm uncovered of 2.37mm at (2.58,45.36)->(4.94,45.25) group 1 thread ff0e1f7c
+   fill-travel 1.97mm uncovered of 2.24mm at (-3.43,-45.25)->(-1.20,-45.36) group 1 thread ff0e1f7c
+   fill-travel 1.97mm uncovered of 2.24mm at (-1.20,-45.36)->(1.04,-45.36) group 1 thread ff0e1f7c
+   fill-travel 1.96mm uncovered of 2.23mm at (1.04,-45.36)->(3.27,-45.25) group 1 thread ff0e1f7c
+   fill-travel 1.92mm uncovered of 2.19mm at (8.51,45.00)->(10.68,44.75) group 1 thread ff0e1f7c
+   fill-travel 1.90mm uncovered of 2.17mm at (5.75,41.50)->(3.58,41.61) group 7 thread ff0e1f7c
+   fill-travel 1.90mm uncovered of 2.17mm at (-2.93,41.61)->(-5.10,41.57) group 7 thread ff0e1f7c
+   fill-travel 1.90mm uncovered of 2.17mm at (-0.76,41.61)->(-2.93,41.61) group 7 thread ff0e1f7c
+== ON uncovered travel total 168.07 mm in 611 segments
+   kind fill-travel: 165.46 mm, 609 segments
+   kind move: 2.62 mm, 2 segments
+   fill-travel 2.10mm uncovered of 2.37mm at (-4.52,45.25)->(-2.15,45.40) group 1 thread ff0e1f7c
+   fill-travel 2.10mm uncovered of 2.37mm at (-2.15,45.40)->(0.21,45.44) group 1 thread ff0e1f7c
+   fill-travel 2.10mm uncovered of 2.37mm at (0.21,45.44)->(2.58,45.36) group 1 thread ff0e1f7c
+   fill-travel 2.10mm uncovered of 2.37mm at (2.58,45.36)->(4.94,45.25) group 1 thread ff0e1f7c
+   fill-travel 1.97mm uncovered of 2.24mm at (-3.43,-45.25)->(-1.20,-45.36) group 1 thread ff0e1f7c
+   fill-travel 1.97mm uncovered of 2.24mm at (-1.20,-45.36)->(1.04,-45.36) group 1 thread ff0e1f7c
+   fill-travel 1.96mm uncovered of 2.23mm at (1.04,-45.36)->(3.27,-45.25) group 1 thread ff0e1f7c
+   fill-travel 1.92mm uncovered of 2.19mm at (8.51,45.00)->(10.68,44.75) group 1 thread ff0e1f7c
+   fill-travel 1.89mm uncovered of 2.16mm at (-3.93,33.31)->(-1.77,33.36) group 25 thread ffd15c00
+   fill-travel 1.89mm uncovered of 2.16mm at (-6.09,33.25)->(-3.93,33.31) group 25 thread ffd15c00
+   fill-travel 1.89mm uncovered of 2.16mm at (0.38,33.36)->(2.54,33.37) group 25 thread ffd15c00
+   fill-travel 1.89mm uncovered of 2.16mm at (-1.77,33.36)->(0.38,33.36) group 25 thread ffd15c00
+== mirror mismatches (ON)
+   right (32.1,20.0) a=16.7 TATAMI  <->  left (-32.0,20.1) SATIN
+     right: rejected: coverage gap 0.0002mm2; coverage gap 0.0017mm2
+     left:  accepted: 

@@ -1,0 +1,34 @@
+== OFF uncovered travel total 28.20 mm in 103 segments
+   kind fill-travel: 23.87 mm, 97 segments
+   kind move: 4.33 mm, 6 segments
+   fill-travel 1.74mm uncovered of 2.01mm at (11.98,8.25)->(13.99,8.33) group 1 thread ffd0a660
+   fill-travel 1.73mm uncovered of 2.00mm at (13.99,8.33)->(15.99,8.25) group 1 thread ffd0a660
+   move 1.61mm uncovered of 2.41mm at (28.56,-7.76)->(30.03,-9.66) group 33 thread ff293133
+   fill-travel 1.40mm uncovered of 1.67mm at (-21.67,12.75)->(-20.02,12.54) group 1 thread ffd0a660
+   fill-travel 1.40mm uncovered of 1.67mm at (-20.02,12.54)->(-18.35,12.55) group 1 thread ffd0a660
+   fill-travel 1.39mm uncovered of 1.66mm at (-18.35,12.55)->(-16.71,12.75) group 1 thread ffd0a660
+   fill-travel 1.32mm uncovered of 1.59mm at (0.84,3.50)->(-0.75,3.50) group 1 thread ffd0a660
+   move 1.08mm uncovered of 1.35mm at (4.71,25.62)->(3.84,24.59) group 27 thread ff293133
+   move 0.94mm uncovered of 1.21mm at (12.46,23.62)->(11.25,23.65) group 26 thread ff293133
+   fill-travel 0.57mm uncovered of 0.84mm at (-15.93,8.25)->(-16.73,8.00) group 1 thread ffd0a660
+   fill-travel 0.54mm uncovered of 0.81mm at (-23.80,12.50)->(-23.03,12.75) group 1 thread ffd0a660
+   fill-travel 0.42mm uncovered of 0.69mm at (-5.99,-1.50)->(-5.34,-1.25) group 1 thread ffd0a660
+== ON uncovered travel total 28.01 mm in 102 segments
+   kind fill-travel: 23.69 mm, 96 segments
+   kind move: 4.33 mm, 6 segments
+   fill-travel 1.74mm uncovered of 2.01mm at (11.98,8.25)->(13.99,8.33) group 1 thread ffd0a660
+   fill-travel 1.73mm uncovered of 2.00mm at (13.99,8.33)->(15.99,8.25) group 1 thread ffd0a660
+   move 1.61mm uncovered of 2.41mm at (28.56,-7.76)->(30.03,-9.66) group 32 thread ff293133
+   fill-travel 1.40mm uncovered of 1.67mm at (-21.67,12.75)->(-20.02,12.54) group 1 thread ffd0a660
+   fill-travel 1.40mm uncovered of 1.67mm at (-20.02,12.54)->(-18.35,12.55) group 1 thread ffd0a660
+   fill-travel 1.39mm uncovered of 1.66mm at (-18.35,12.55)->(-16.71,12.75) group 1 thread ffd0a660
+   fill-travel 1.32mm uncovered of 1.59mm at (0.84,3.50)->(-0.75,3.50) group 1 thread ffd0a660
+   move 1.08mm uncovered of 1.35mm at (4.71,25.62)->(3.84,24.59) group 26 thread ff293133
+   move 0.94mm uncovered of 1.21mm at (12.46,23.62)->(11.25,23.65) group 25 thread ff293133
+   fill-travel 0.57mm uncovered of 0.84mm at (-15.93,8.25)->(-16.73,8.00) group 1 thread ffd0a660
+   fill-travel 0.54mm uncovered of 0.81mm at (-23.80,12.50)->(-23.03,12.75) group 1 thread ffd0a660
+   fill-travel 0.42mm uncovered of 0.69mm at (-5.99,-1.50)->(-5.34,-1.25) group 1 thread ffd0a660
+== mirror mismatches (ON)
+   right (15.1,24.1) a=59.3 SATIN  <->  left (-15.1,24.1) TATAMI
+     right: accepted: 
+     left:  not offered to satin (main rule / not satin-preferred)

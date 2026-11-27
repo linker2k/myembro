@@ -99,4 +99,17 @@ class SatinCoverageTest {
         assertTrue(SatinCoverage.uncoveredAreaMm2(ring,source)>0)
     }
 
+    @Test fun absoluteGapTestOffKeepsAnIncompleteSatinAndDefaultStillFallsBack() {
+        // exp/satin-alt v4 + SATIN_ALT_GAPRATIO: the piece was already judged by the D4 ratio in NarrowSatin.checked.
+        val region=rect(0.0,10.0,0.0,4.0)
+        val satin=listOf(row(2.0))
+        val off=StitchTypeRule.generateRegion(StitchTypeRule.Type.SATIN,validate={true},satinRegionMm=region,
+            satinAbsoluteGap=false) { if(it==StitchTypeRule.Type.SATIN) satin else (0..10).map { k -> row(k*.4) } }
+        assertEquals(StitchTypeRule.Type.SATIN,off.type)
+        assertEquals(satin,off.groups)
+        val on=StitchTypeRule.generateRegion(StitchTypeRule.Type.SATIN,validate={true},satinRegionMm=region) {
+            if(it==StitchTypeRule.Type.SATIN) satin else (0..10).map { k -> row(k*.4) } }
+        assertEquals(StitchTypeRule.Type.TATAMI,on.type)
+    }
+
 }

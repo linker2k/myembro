@@ -34,12 +34,15 @@ object DefaultTatami {
         for (part in polygons(region.geometry).sortedBy { it.envelopeInternal.minX }) {
             val component = PolygonRegion(part)
             for ((settings, tag) in listOf(underlay to "fill_underlay", top to "fill_top")) {
-                for (path in InkAutoFill.paths(component,settings,start,expandMm=if(tag=="fill_top") expandMm else 0.0,
-                    clipRegion=if(tag=="fill_top") clipRegion else null,progress=progress)) {
+                val pointTags = if (MeasureTags.enabled) mutableListOf<List<Set<String>>>() else null
+                for ((pathIndex, path) in InkAutoFill.paths(component,settings,start,expandMm=if(tag=="fill_top") expandMm else 0.0,
+                    clipRegion=if(tag=="fill_top") clipRegion else null,progress=progress,tagsOut=pointTags).withIndex()) {
                     if (path.isEmpty()) continue
                     start = path.last()
-                    groups += StitchGroup(color=thread,stitches=path.map {
-                        Stitch(it.x*PIXELS_PER_MM/10,it.y*PIXELS_PER_MM/10,setOf("tatami_fill",tag))
+                    groups += StitchGroup(color=thread,stitches=path.mapIndexed { k, it ->
+                        // Measurement only (SATIN_ALT_TAGLOG=1): source point tags under an inert "m." prefix.
+                        val extra = pointTags?.getOrNull(pathIndex)?.getOrNull(k)?.map { t -> "m.$t" }.orEmpty()
+                        Stitch(it.x*PIXELS_PER_MM/10,it.y*PIXELS_PER_MM/10,setOf("tatami_fill",tag)+extra)
                     },lockStart=locks.start,lockEnd=locks.end)
                 }
             }

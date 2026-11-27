@@ -233,6 +233,15 @@ object VectorArt {
     private fun footprint(shape: Shape): Geometry = listOfNotNull(
         shape.fill?.let { fillGeometry(shape) }, shape.stroke?.let { strokeGeometry(shape) }).let { UnaryUnionOp.union(it) }
 
+    /** Everything the art paints, in render's centred mm (same transform as [render] at [widthMm]); measurement use. */
+    fun footprintMm(art: Art, widthMm: Double): Geometry {
+        val all = UnaryUnionOp.union(art.shapes.map(::footprint))
+        val b = all.envelopeInternal
+        val scale = widthMm / b.width
+        return org.locationtech.jts.geom.util.AffineTransformation.translationInstance(-(b.minX + b.maxX) / 2, -(b.minY + b.maxY) / 2)
+            .scale(scale, scale).transform(all)
+    }
+
     /** Same painted envelope used by render, for the shared picture-width policy. */
     fun aspectRatio(art: Art): Double {
         val bounds = UnaryUnionOp.union(art.shapes.map(::footprint)).envelopeInternal
@@ -251,10 +260,30 @@ object VectorArt {
             shape.fill?.let { DesignColor(it,fillGeometry(shape).area) },
             shape.stroke?.let { DesignColor(it,strokeGeometry(shape).area) }) },myThreads)
 
+    /**
+     * App rendering (user decision 2026-11-23: variable-width satin v4 is the app default). Same as the run126s9
+     * measurement: [NarrowSatin.renderSimple] (main render, then the SIMPLE v4 render re-run while its rules — mirror twin,
+     * exposed travel, D4 source coverage, mixed space — deny pieces), with captured regions. [render] with its default
+     * [NarrowSatin.Experiment.OFF] stays main's path. NarrowSatin keeps per-render state, so renders are serialised.
+     */
+    fun renderApp(art: Art, widthMm: Double, name: String = "Art",
+        regionOverride: ((RegionInput) -> StitchTypeRule.RegionStitches?)? = null,
+        hoop: io.github.linker2k.myembro.engine.edit.HoopSpec = io.github.linker2k.myembro.engine.edit.HoopSpec.H100,
+        myThreads: MyThreads = art.myThreads): Result = synchronized(NarrowSatin) {
+        NarrowSatin.Stats.v3Log.clear()
+        NarrowSatin.renderSimple { mode, deny -> NarrowSatin.Stats.reset()
+            render(art, widthMm, name = name, regionOverride = regionOverride, captureRegions = true, hoop = hoop,
+                myThreads = myThreads, narrowSatin = mode, narrowDeny = deny) }
+    }
+
     fun render(art: Art, widthMm: Double, rules: Rules = Rules(), name: String = "Art", removeOverlaps: Boolean = true,
         regionOverride: ((RegionInput) -> StitchTypeRule.RegionStitches?)? = null,
         captureRegions: Boolean = false, hoop: io.github.linker2k.myembro.engine.edit.HoopSpec = io.github.linker2k.myembro.engine.edit.HoopSpec.H100,
-        myThreads: MyThreads = art.myThreads): Result {
+        myThreads: MyThreads = art.myThreads, narrowSatin: NarrowSatin.Experiment = NarrowSatin.Experiment.OFF,
+        /** ON only for these shape indices (null = all); used by [NarrowSatin.renderGuarded]. */ narrowShapes: Set<Int>? = null,
+        /** Pieces (NarrowSatin.pieceKey) kept on main's path; used by [NarrowSatin.renderSimple]. */ narrowDeny: Set<String> = emptySet()): Result {
+        // D10: the experiment's satin width limit (SATIN_ALT_MAXW) replaces 6.0 only on the ON (SIMPLE) path; OFF keeps [rules].
+        val activeRules = if (narrowSatin == NarrowSatin.Experiment.ON && NarrowSatin.simpleMode) rules.copy(satinMaxMm = NarrowSatin.satinMaxMm) else rules
         require(widthMm.isFinite() && widthMm > 0)
         val fills = art.shapes.map { shape -> shape.fill?.let { fillGeometry(shape) } }
         val strokes = art.shapes.map { shape -> shape.stroke?.let { strokeGeometry(shape) } }
@@ -302,7 +331,8 @@ object VectorArt {
             }
             val attempted = override
                 ?: if(preferred==StitchTypeRule.Type.RUNNING) SmallRegionStitches.running(running(),hoop)
-                else StitchTypeRule.generateRegion(preferred, groups, hoop=hoop, satinRegionMm=toMm.transform(region), satinBorder=border!=SatinCoverage.Border.NONE) { attempt -> when (attempt) {
+                else StitchTypeRule.generateRegion(preferred, groups, hoop=hoop, satinRegionMm=toMm.transform(region), satinBorder=border!=SatinCoverage.Border.NONE,
+                    satinAbsoluteGap=!(narrowSatin==NarrowSatin.Experiment.ON && NarrowSatin.simpleMode && NarrowSatin.judgeAll && NarrowSatin.gapRatio)) { attempt -> when (attempt) {
                 StitchTypeRule.Type.SATIN -> satin()
                 StitchTypeRule.Type.TATAMI -> tatamiGroups(region, thread)
                 StitchTypeRule.Type.RUNNING -> running()
@@ -330,11 +360,89 @@ object VectorArt {
         fun area(index: Int, role: String, area: Geometry, thread: EmbThread, w: Double, rgb: Int) {
             val later = footprints.drop(index + 1)
             val visible = if (later.isEmpty() || !removeOverlaps) area else area.difference(UnaryUnionOp.union(later))
-            for (piece in (0 until visible.numGeometries).map { visible.getGeometryN(it) }.filterIsInstance<Polygon>()) {
-                val previousType=rules.classify(piece,scale)
+            val pieceList = (0 until visible.numGeometries).map { visible.getGeometryN(it) }.filterIsInstance<Polygon>().toMutableList()
+            // Stage B (ON + SATIN_ALT_ORDER=1): pieces of one shape do not overlap, so they are sewn nearest-first from the
+            // last stitch (order only, no stitch added). Otherwise main's order.
+            val reorder = narrowSatin == NarrowSatin.Experiment.ON && NarrowSatin.optimizeOrder && (narrowShapes == null || index in narrowShapes)
+            while (pieceList.isNotEmpty()) {
+                val piece = if (!reorder) pieceList.removeAt(0) else {
+                    val last = previous()
+                    val at = if (last == null) 0 else {
+                        val p = factory.createPoint(toMm.inverse.transform(Coordinate(Units.pixelsToMm(last.x), Units.pixelsToMm(last.y)), Coordinate()))
+                        pieceList.indices.minBy { pieceList[it].distance(p) }
+                    }
+                    pieceList.removeAt(at)
+                }
+                val previousType=activeRules.classify(piece,scale)
                 val type = SmallRegionStitches.type(StitchTypeRule.maxWidth(piece)*scale,previousType)
-                emit(index, role, piece, thread, w, rgb, type, satin = {
-                    RegionSatin.groups(toMm.transform(piece), { x, y -> Point(Units.mmToPixels(x), Units.mmToPixels(y)) }, thread).orEmpty()
+                if (narrowSatin == NarrowSatin.Experiment.ON && !NarrowSatin.simpleMode && (narrowShapes == null || index in narrowShapes) && type == StitchTypeRule.Type.TATAMI && regionOverride == null) {
+                    val pieceMm = toMm.transform(piece)
+                    val split = NarrowSatin.split(pieceMm as Polygon, thread)
+                    // Quality rule (user, 2026-11-12): only a new line exposed outside the block is forbidden; travel inside
+                    // the piece is allowed. Several tatami remainders or a move that would leave the piece: jump + hand cut,
+                    // satin kept (never back to tatami for jumps). allowJumps false = the old stage-3 rule.
+                    val wideParts = split?.wideMm?.let { w -> (0 until w.numGeometries).count { w.getGeometryN(it) is Polygon && !w.getGeometryN(it).isEmpty } } ?: 0
+                    if (split != null && split.satins.isNotEmpty() && wideParts > 1 && !NarrowSatin.allowJumps) NarrowSatin.Stats.splitUndone++
+                    if (split != null && split.satins.isNotEmpty() && (wideParts <= 1 || NarrowSatin.allowJumps)) {
+                        var splitJumped = wideParts > 1
+                        val back = toMm.inverse
+                        val wide = back.transform(split.wideMm)
+                        val mark = groups.size; val partMark = parts.size; val ownedMark = ownedGroups.size; val ordinalMark = regionOrdinal
+                        for (w2 in (0 until wide.numGeometries).map { wide.getGeometryN(it) }.filterIsInstance<Polygon>()) {
+                            val t2 = activeRules.classify(w2, scale)
+                            emit(index, role, w2, thread, w, rgb, SmallRegionStitches.type(StitchTypeRule.maxWidth(w2)*scale, t2), satin = {
+                                RegionSatin.groups(toMm.transform(w2), { x, y -> Point(Units.mmToPixels(x), Units.mmToPixels(y)) }, thread).orEmpty()
+                            }, retainedSmall = t2 == StitchTypeRule.Type.RUNNING)
+                        }
+                        val left = split.satins.toMutableList()
+                        while (left.isNotEmpty()) {
+                            val from = previous()
+                            val nextSatin = left.minBy { s -> s.groups.first { it.stitches.isNotEmpty() }.stitches.first()
+                                .let { if (from == null) 0.0 else kotlin.math.hypot(it.x - from.x, it.y - from.y) } }
+                            left.remove(nextSatin)
+                            // The first move into the piece is main's own move. Later moves: running travel inside the
+                            // piece, else a trim (jump + hand cut); only lines exposed outside the block are forbidden.
+                            // Old rule (allowJumps false): undo the split.
+                            val made = (if (groups.size == mark) nextSatin.groups else NarrowSatin.travelOrNull(pieceMm, from, nextSatin.groups)
+                                ?: if (NarrowSatin.allowJumps) { groups[groups.lastIndex] = groups.last().copy(trimAfter = true)
+                                    if (captureRegions && ownedGroups.isNotEmpty()) ownedGroups[ownedGroups.lastIndex] = ownedGroups.last().copy(trimAfter = true)
+                                    splitJumped = true; nextSatin.groups } else null) ?: run {
+                                NarrowSatin.Stats.splitUndone++
+                                // Undo this piece's split output and sew the piece as main does.
+                                while (groups.size > mark) groups.removeAt(groups.lastIndex)
+                                while (parts.size > partMark) parts.removeAt(parts.lastIndex)
+                                while (ownedGroups.size > ownedMark) ownedGroups.removeAt(ownedGroups.lastIndex)
+                                regionOrdinal = ordinalMark
+                                null
+                            } ?: break
+                            val src = back.transform(nextSatin.regionMm)
+                            val satinId = "region-${regionOrdinal++}"
+                            if (captureRegions) {
+                                val tag = "myembro.region:$satinId"
+                                fun tagged(lock: io.github.linker2k.myembro.engine.inkstitch.stitch_plan.LockStitch?) =
+                                    io.github.linker2k.myembro.engine.inkstitch.stitch_plan.LockStitch { stitches, position ->
+                                        (lock ?: io.github.linker2k.myembro.engine.inkstitch.stitch_plan.InkLockStitch()).stitches(stitches, position)
+                                            .map { it.copy(tags = it.tags + tag) }
+                                    }
+                                ownedGroups += made.map { g -> g.copy(stitches = g.stitches.map { s -> s.copy(tags = s.tags + tag) },
+                                    lockStart = tagged(g.lockStart), lockEnd = tagged(g.lockEnd)) }
+                            }
+                            groups += made
+                            parts += Part(index, role, StitchTypeRule.Type.SATIN, thread, w, rgb, StitchTypeRule.widths(src, 1 / scale),
+                                boundaryPaths(nextSatin.regionMm), satinId, null, SatinCoverage.Border.NONE, nextSatin.regionMm.area)
+                        }
+                        if (left.isEmpty() && groups.size > mark) { if (wideParts > 0) NarrowSatin.Stats.mixedPieces++; if (splitJumped) NarrowSatin.Stats.splitWithJumps++; continue }
+                    }
+                }
+                // SIMPLE v4 (user decision 2026-11-14): every fill region tries the variable-width satin first; a region
+                // main would sew as tatami falls back to tatami when SIMPLE does not accept it (generateRegion order).
+                val v4 = narrowSatin == NarrowSatin.Experiment.ON && NarrowSatin.simpleMode && NarrowSatin.judgeAll &&
+                    (narrowShapes == null || index in narrowShapes) && regionOverride == null && type == StitchTypeRule.Type.TATAMI
+                emit(index, role, piece, thread, w, rgb, if (v4) StitchTypeRule.Type.SATIN else type, satin = {
+                    val main = { RegionSatin.groups(toMm.transform(piece), { x, y -> Point(Units.mmToPixels(x), Units.mmToPixels(y)) }, thread).orEmpty() }
+                    if (narrowSatin == NarrowSatin.Experiment.ON && (narrowShapes == null || index in narrowShapes))
+                        NarrowSatin.satinCandidate(NarrowSatin.pieceKey(toMm.transform(piece)) in narrowDeny, { NarrowSatin.whole(toMm.transform(piece), thread, previous()) }, main)
+                    else main()
                 }, retainedSmall=previousType==StitchTypeRule.Type.RUNNING)
             }
         }
@@ -343,7 +451,7 @@ object VectorArt {
                 val thread = assignment.threadFor(rgb)
                 val region = fills[index]!!
                 val w = StitchTypeRule.maxWidth(region) * scale
-                if (rules.classify(region, scale) != StitchTypeRule.Type.RUNNING) area(index, "fill", region, thread, w, rgb)
+                if (activeRules.classify(region, scale) != StitchTypeRule.Type.RUNNING) area(index, "fill", region, thread, w, rgb)
                 else emit(index, "fill", region, thread, w, rgb, StitchTypeRule.Type.RUNNING, satin = { emptyList() },
                     running = { Stroke(subpaths(shape).map { it.points.map { q -> px(q.x, q.y) } }, thread).toStitchGroups(previous()) })
             }
@@ -352,7 +460,7 @@ object VectorArt {
                 val w = shape.strokeWidth * scale
                 val band = strokes[index]!!
                 // The stroke's band is the region: bends widen its maximum, so a 6.5mm arch line is tatami.
-                when (val type = rules.classify(band, scale)) {
+                when (val type = activeRules.classify(band, scale)) {
                     StitchTypeRule.Type.TATAMI -> area(index, "stroke", band, thread, w, rgb)
                     else -> emit(index, "stroke", band, thread, w, rgb, type, satin = {
                         val made = ArrayList<StitchGroup>()
@@ -366,6 +474,52 @@ object VectorArt {
                 }
             }
         }
+        // ON only (user rule 2026-11-12: no new line exposed outside the block): the stitch plan sews same-colour moves
+        // shorter than collapse_len (3.0mm) instead of jumping. ON changes piece ends, so such a move may now cross empty
+        // space; trim before it (jump + hand cut) when its straight line leaves every footprint + SatinCoverage 0.27mm.
+        if (narrowSatin == NarrowSatin.Experiment.ON) {
+            val block = toMm.transform(UnaryUnionOp.union(footprints)).buffer(SatinCoverage.allowedDistanceMm)
+            fun fix(list: MutableList<StitchGroup>) {
+                for (k in 0 until list.size - 1) {
+                    val a = list[k]; val b = list[k + 1]
+                    if (a.trimAfter || a.color != b.color) continue
+                    val p = a.stitches.lastOrNull() ?: continue; val q = b.stitches.firstOrNull() ?: continue
+                    val d = kotlin.math.hypot(p.x - q.x, p.y - q.y)
+                    if (d < Units.mmToPixels(0.1) || d >= Units.mmToPixels(3.0)) continue
+                    val line = factory.createLineString(arrayOf(Coordinate(Units.pixelsToMm(p.x), Units.pixelsToMm(p.y)), Coordinate(Units.pixelsToMm(q.x), Units.pixelsToMm(q.y))))
+                    if (!block.covers(line)) list[k] = a.copy(trimAfter = true)
+                }
+            }
+            fix(groups); if (captureRegions) fix(ownedGroups)
+            if (NarrowSatin.simpleMode) {
+                // SIMPLE (user rule 2026-11-12): a needle-down move between groups is allowed only where later same-colour
+                // stitches cover it (within SatinCoverage 0.27mm); otherwise trim (jump + hand cut).
+                fun cover(list: MutableList<StitchGroup>) {
+                    fun mm(x: io.github.linker2k.myembro.engine.inkstitch.stitch_plan.Stitch) = Coordinate(Units.pixelsToMm(x.x), Units.pixelsToMm(x.y))
+                    val tree = org.locationtech.jts.index.strtree.STRtree()
+                    list.forEachIndexed { gi, g -> g.stitches.zipWithNext().forEach { (x, y) -> if (!y.jump) {
+                        val l = factory.createLineString(arrayOf(mm(x), mm(y))); tree.insert(l.envelopeInternal, gi to l) } } }
+                    for (k in 0 until list.size - 1) {
+                        val a = list[k]; val b = list[k + 1]
+                        if (a.trimAfter || a.color != b.color) continue
+                        // Only moves that touch our variable-width satin (manager decision 2026-11-12); others as OFF.
+                        if (a.stitches.none { "myembro.satin" in it.tags } && b.stitches.none { "myembro.satin" in it.tags }) continue
+                        val p = a.stitches.lastOrNull() ?: continue; val q = b.stitches.firstOrNull() ?: continue
+                        val d = kotlin.math.hypot(p.x - q.x, p.y - q.y)
+                        if (d < Units.mmToPixels(0.1) || d >= Units.mmToPixels(3.0)) continue
+                        val move = factory.createLineString(arrayOf(mm(p), mm(q)))
+                        val env = org.locationtech.jts.geom.Envelope(move.envelopeInternal).apply { expandBy(SatinCoverage.allowedDistanceMm) }
+                        @Suppress("UNCHECKED_CAST")
+                        val later = (tree.query(env) as List<Pair<Int, org.locationtech.jts.geom.LineString>>)
+                            .filter { (gi, _) -> gi > k && list[gi].color == a.color }.map { it.second }
+                        val covered = later.isNotEmpty() && factory.createMultiLineString(later.toTypedArray()).buffer(SatinCoverage.allowedDistanceMm).covers(move)
+                        if (!covered) list[k] = a.copy(trimAfter = true)
+                    }
+                }
+                cover(groups); if (captureRegions) cover(ownedGroups)
+            }
+        }
+        NarrowSatin.lastGroups = groups.toList()
         // Same finishing as Ink/Stitch lettering: locks at thread boundaries, no zero-length motions.
         val owners = mutableListOf<String?>()
         val pattern = if (groups.isEmpty()) EmbPattern(emptyList(), emptyList()) else GeneratedPatternProcessor.fromGroups(if (captureRegions) ownedGroups else groups,

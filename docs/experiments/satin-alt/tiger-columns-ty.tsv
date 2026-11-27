@@ -1,0 +1,134 @@
+piece_area	column	stripe	reason	value	limit
+1244	0	true	coverage	gap 0.2043mm2 (outside seam zone 0.0019)	0
+1244	1	true	classify=RUNNING	max 1.12 median 0.90 centerline 3.41	max<=6.0 median>=1.0 centerline>=2*max
+1244	2	true	classify=RUNNING	max 1.44 median 0.97 centerline 7.12	max<=6.0 median>=1.0 centerline>=2*max
+1244	3	true	band	turn 57.3 ratio 1.39 normal 40.8	turn<=41.85 ratio<=7.39 normal<=62.16
+1244	4	true	classify=RUNNING	max 0.65 median 0.63 centerline 1.27	max<=6.0 median>=1.0 centerline>=2*max
+1244	5	true	classify=RUNNING	max 0.26 median 0.22 centerline 3.79	max<=6.0 median>=1.0 centerline>=2*max
+1244	6	true	classify=RUNNING	max 0.33 median 0.28 centerline 2.87	max<=6.0 median>=1.0 centerline>=2*max
+1244	7	true	classify=RUNNING	max 0.76 median 0.49 centerline 23.44	max<=6.0 median>=1.0 centerline>=2*max
+1244	8	true	classify=RUNNING	max 0.35 median 0.28 centerline 4.66	max<=6.0 median>=1.0 centerline>=2*max
+1244	9	true	band	turn 47.3 ratio 1.28 normal 17.8	turn<=41.85 ratio<=7.39 normal<=62.16
+1244	10	true	band	turn 77.8 ratio 1.84 normal 57.1	turn<=41.85 ratio<=7.39 normal<=62.16
+1244	11	true	classify=RUNNING	max 0.57 median 0.39 centerline 3.18	max<=6.0 median>=1.0 centerline>=2*max
+1244	12	true	classify=RUNNING	max 0.59 median 0.32 centerline 2.36	max<=6.0 median>=1.0 centerline>=2*max
+1244	13	true	coverage	gap 0.0000mm2 (outside seam zone 0.0000)	0
+1244	14	true	classify=RUNNING	max 0.31 median 0.29 centerline 1.62	max<=6.0 median>=1.0 centerline>=2*max
+1244	15	true	classify=RUNNING	max 0.27 median 0.25 centerline 0.43	max<=6.0 median>=1.0 centerline>=2*max
+1244	16	true	band	turn 66.2 ratio 2.69 normal 51.7	turn<=41.85 ratio<=7.39 normal<=62.16
+1244	17	true	classify=RUNNING	max 0.75 median 0.58 centerline 8.63	max<=6.0 median>=1.0 centerline>=2*max
+1244	18	true	classify=RUNNING	max 0.86 median 0.73 centerline 2.29	max<=6.0 median>=1.0 centerline>=2*max
+1244	19	true	coverage	gap 0.0003mm2 (outside seam zone 0.0000)	0
+1244	20	true	coverage	gap 0.0024mm2 (outside seam zone 0.0003)	0
+1244	21	true	ACCEPTED	gap 0.0000 outside-seam 0.0000	
+1244	22	true	ACCEPTED	gap 0.0000 outside-seam 0.0000	
+1244	23	true	outside	20.670mm	0
+1244	24	true	outside	7.792mm	0
+1244	25	true	fill_to_satin-failed	rungs 8	
+1244	26	true	ACCEPTED	gap 0.0000 outside-seam 0.0000	
+1244	27	true	outside	10.715mm	0
+1244	28	true	ACCEPTED	gap 0.0000 outside-seam 0.0000	
+1244	29	true	outside	4.415mm	0
+1244	30	true	outside	8.029mm	0
+1244	31	true	band	turn 76.1 ratio 1.66 normal 68.1	turn<=41.85 ratio<=7.39 normal<=62.16
+1244	32	true	band	turn 42.8 ratio 5.31 normal 45.0	turn<=41.85 ratio<=7.39 normal<=62.16
+1244	33	true	classify=TATAMI	max 2.07 median 2.02 centerline 2.84	max<=6.0 median>=1.0 centerline>=2*max
+1244	34	true	band	turn 64.4 ratio 1.64 normal 38.4	turn<=41.85 ratio<=7.39 normal<=62.16
+1244	35	true	outside	51.145mm	0
+1244	36	true	coverage	gap 0.0016mm2 (outside seam zone 0.0013)	0
+1244	37	true	classify=RUNNING	max 0.33 median 0.32 centerline 0.60	max<=6.0 median>=1.0 centerline>=2*max
+1244	38	true	classify=RUNNING	max 0.25 median 0.17 centerline 2.48	max<=6.0 median>=1.0 centerline>=2*max
+1244	39	true	coverage	gap 0.0046mm2 (outside seam zone 0.0000)	0
+1244	40	true	fill_to_satin-failed	rungs 13	
+1244	41	true	outside	4.050mm	0
+1244	42	true	fill_to_satin-failed	rungs 31	
+1244	43	true	classify=RUNNING	max 0.79 median 0.56 centerline 5.46	max<=6.0 median>=1.0 centerline>=2*max
+1244	44	true	fill_to_satin-failed	rungs 62	
+1244	45	true	fill_to_satin-failed	rungs 20	
+1244	46	true	classify=RUNNING	max 0.69 median 0.40 centerline 13.11	max<=6.0 median>=1.0 centerline>=2*max
+1244	47	true	classify=RUNNING	max 0.85 median 0.58 centerline 3.38	max<=6.0 median>=1.0 centerline>=2*max
+1244	48	true	coverage	gap 0.0003mm2 (outside seam zone 0.0000)	0
+1244	49	true	ACCEPTED	gap 0.0000 outside-seam 0.0000	
+1244	50	true	outside	8.029mm	0
+1244	51	true	classify=RUNNING	max 0.46 median 0.33 centerline 6.51	max<=6.0 median>=1.0 centerline>=2*max
+1244	52	true	classify=RUNNING	max 0.37 median 0.36 centerline 0.92	max<=6.0 median>=1.0 centerline>=2*max
+1244	53	true	classify=RUNNING	max 1.57 median 0.91 centerline 9.34	max<=6.0 median>=1.0 centerline>=2*max
+1244	54	true	outside	5.743mm	0
+1244	55	true	classify=TATAMI	max 1.97 median 1.87 centerline 3.76	max<=6.0 median>=1.0 centerline>=2*max
+1244	56	true	outside	2.206mm	0
+1244	57	true	band	turn 75.5 ratio 3.14 normal 27.1	turn<=41.85 ratio<=7.39 normal<=62.16
+1244	58	true	classify=RUNNING	max 1.04 median 0.54 centerline 16.62	max<=6.0 median>=1.0 centerline>=2*max
+1244	59	true	band	turn 53.7 ratio 2.80 normal 30.2	turn<=41.85 ratio<=7.39 normal<=62.16
+1244	60	true	classify=RUNNING	max 0.92 median 0.62 centerline 4.30	max<=6.0 median>=1.0 centerline>=2*max
+1244	61	true	ACCEPTED	gap 0.0000 outside-seam 0.0000	
+1244	62	true	classify=RUNNING	max 0.72 median 0.53 centerline 7.99	max<=6.0 median>=1.0 centerline>=2*max
+1244	63	true	classify=RUNNING	max 1.24 median 0.53 centerline 22.27	max<=6.0 median>=1.0 centerline>=2*max
+1244	64	true	classify=RUNNING	max 0.78 median 0.49 centerline 13.44	max<=6.0 median>=1.0 centerline>=2*max
+1244	65	true	classify=RUNNING	max 1.36 median 0.48 centerline 26.35	max<=6.0 median>=1.0 centerline>=2*max
+1244	66	true	classify=RUNNING	max 0.89 median 0.63 centerline 5.18	max<=6.0 median>=1.0 centerline>=2*max
+1244	67	true	classify=RUNNING	max 0.21 median 0.20 centerline 0.32	max<=6.0 median>=1.0 centerline>=2*max
+1244	68	true	classify=RUNNING	max 0.54 median 0.50 centerline 2.45	max<=6.0 median>=1.0 centerline>=2*max
+1244	69	true	classify=RUNNING	max 1.07 median 0.94 centerline 4.89	max<=6.0 median>=1.0 centerline>=2*max
+1244	70	true	classify=RUNNING	max 0.59 median 0.46 centerline 7.52	max<=6.0 median>=1.0 centerline>=2*max
+1244	71	true	classify=RUNNING	max 0.58 median 0.41 centerline 8.28	max<=6.0 median>=1.0 centerline>=2*max
+1244	72	true	classify=RUNNING	max 0.87 median 0.48 centerline 9.67	max<=6.0 median>=1.0 centerline>=2*max
+1244	73	true	classify=RUNNING	max 1.07 median 0.54 centerline 26.68	max<=6.0 median>=1.0 centerline>=2*max
+1244	74	true	classify=RUNNING	max 0.78 median 0.50 centerline 36.03	max<=6.0 median>=1.0 centerline>=2*max
+1244	75	true	classify=RUNNING	max 0.53 median 0.43 centerline 3.08	max<=6.0 median>=1.0 centerline>=2*max
+1244	76	true	classify=RUNNING	max 0.53 median 0.46 centerline 5.67	max<=6.0 median>=1.0 centerline>=2*max
+1244	77	true	classify=RUNNING	max 0.62 median 0.60 centerline 4.45	max<=6.0 median>=1.0 centerline>=2*max
+1244	78	true	classify=RUNNING	max 0.54 median 0.41 centerline 4.95	max<=6.0 median>=1.0 centerline>=2*max
+369	0	true	outside	66.908mm	0
+369	1	true	classify=TATAMI	max 2.78 median 2.71 centerline 4.72	max<=6.0 median>=1.0 centerline>=2*max
+369	2	true	outside	14.007mm	0
+369	3	true	classify=TATAMI	max 1.28 median 1.20 centerline 2.48	max<=6.0 median>=1.0 centerline>=2*max
+369	4	true	classify=TATAMI	max 2.03 median 1.99 centerline 3.53	max<=6.0 median>=1.0 centerline>=2*max
+369	5	true	classify=RUNNING	max 0.60 median 0.51 centerline 1.71	max<=6.0 median>=1.0 centerline>=2*max
+369	6	true	coverage	gap 2.9327mm2 (outside seam zone 2.8181)	0
+369	7	true	classify=TATAMI	max 1.14 median 1.07 centerline 1.88	max<=6.0 median>=1.0 centerline>=2*max
+369	8	true	outside	0.113mm	0
+369	9	true	classify=TATAMI	max 2.78 median 2.63 centerline 5.09	max<=6.0 median>=1.0 centerline>=2*max
+369	10	true	classify=RUNNING	max 0.81 median 0.78 centerline 1.49	max<=6.0 median>=1.0 centerline>=2*max
+369	11	true	fill_to_satin-failed	rungs 23	
+369	12	true	classify=RUNNING	max 0.16 median 0.14 centerline 0.48	max<=6.0 median>=1.0 centerline>=2*max
+369	13	true	classify=RUNNING	max 0.21 median 0.20 centerline 0.49	max<=6.0 median>=1.0 centerline>=2*max
+369	14	true	classify=RUNNING	max 0.31 median 0.30 centerline 0.63	max<=6.0 median>=1.0 centerline>=2*max
+369	15	true	outside	34.505mm	0
+2	-1	-	centerlines<2	1	
+11	0	true	band	turn 50.9 ratio 1.24 normal 35.3	turn<=41.85 ratio<=7.39 normal<=62.16
+11	1	false	classify=RUNNING	max 0.05 median 0.04 centerline 0.18	max<=6.0 median>=1.0 centerline>=2*max
+11	2	true	classify=TATAMI	max 1.29 median 1.26 centerline 2.56	max<=6.0 median>=1.0 centerline>=2*max
+53	0	true	coverage	gap 0.0131mm2 (outside seam zone 0.0131)	0
+53	1	true	fill_to_satin-failed	rungs 5	
+17	-1	-	centerlines<2	1	
+59	0	true	coverage	gap 0.0107mm2 (outside seam zone 0.0104)	0
+59	1	true	classify=RUNNING	max 0.68 median 0.66 centerline 1.66	max<=6.0 median>=1.0 centerline>=2*max
+59	2	true	classify=TATAMI	max 1.66 median 1.62 centerline 2.44	max<=6.0 median>=1.0 centerline>=2*max
+85	0	true	fill_to_satin-failed	rungs 12	
+85	1	true	fill_to_satin-failed	rungs 6	
+85	2	true	fill_to_satin-failed	rungs 4	
+210	0	true	fill_to_satin-failed	rungs 10	
+210	1	true	outside	35.014mm	0
+210	2	true	classify=TATAMI	max 2.29 median 2.18 centerline 3.23	max<=6.0 median>=1.0 centerline>=2*max
+210	3	true	classify=TATAMI	max 2.91 median 2.84 centerline 4.97	max<=6.0 median>=1.0 centerline>=2*max
+210	4	true	fill_to_satin-failed	rungs 30	
+210	5	true	classify=TATAMI	max 4.32 median 4.14 centerline 5.32	max<=6.0 median>=1.0 centerline>=2*max
+210	6	true	classify=RUNNING	max 0.58 median 0.55 centerline 0.95	max<=6.0 median>=1.0 centerline>=2*max
+210	7	true	classify=RUNNING	max 0.38 median 0.37 centerline 0.46	max<=6.0 median>=1.0 centerline>=2*max
+210	8	true	classify=RUNNING	max 0.56 median 0.55 centerline 0.63	max<=6.0 median>=1.0 centerline>=2*max
+210	9	true	classify=TATAMI	max 1.30 median 1.29 centerline 1.85	max<=6.0 median>=1.0 centerline>=2*max
+188	0	true	outside	1.808mm	0
+188	1	true	classify=RUNNING	max 0.99 median 0.94 centerline 1.88	max<=6.0 median>=1.0 centerline>=2*max
+188	2	true	ACCEPTED	gap 0.0000 outside-seam 0.0000	
+188	3	true	classify=TATAMI	max 1.23 median 1.22 centerline 2.37	max<=6.0 median>=1.0 centerline>=2*max
+188	4	true	classify=RUNNING	max 0.96 median 0.91 centerline 2.95	max<=6.0 median>=1.0 centerline>=2*max
+188	5	true	outside	0.021mm	0
+188	6	true	classify=RUNNING	max 0.76 median 0.74 centerline 1.21	max<=6.0 median>=1.0 centerline>=2*max
+188	7	true	classify=TATAMI	max 2.99 median 2.86 centerline 4.01	max<=6.0 median>=1.0 centerline>=2*max
+188	8	true	classify=RUNNING	max 0.63 median 0.59 centerline 1.25	max<=6.0 median>=1.0 centerline>=2*max
+188	9	true	classify=TATAMI	max 4.66 median 4.50 centerline 7.05	max<=6.0 median>=1.0 centerline>=2*max
+188	10	true	classify=RUNNING	max 0.57 median 0.56 centerline 0.86	max<=6.0 median>=1.0 centerline>=2*max
+188	11	true	classify=TATAMI	max 2.08 median 1.96 centerline 3.83	max<=6.0 median>=1.0 centerline>=2*max
+188	12	true	classify=TATAMI	max 1.45 median 1.45 centerline 2.07	max<=6.0 median>=1.0 centerline>=2*max
+12	0	true	classify=TATAMI	max 1.15 median 1.13 centerline 1.33	max<=6.0 median>=1.0 centerline>=2*max
+12	1	true	band	turn 97.8 ratio 7.90 normal 39.8	turn<=41.85 ratio<=7.39 normal<=62.16
